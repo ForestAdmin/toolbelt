@@ -1,10 +1,11 @@
 diff --git a/node_modules/minimatch/dist/commonjs/index.js b/node_modules/minimatch/dist/commonjs/index.js
-index 2d2a2f8..6ed0b60 100644
+index 2d2a2f8..2e4d2aa 100644
 --- a/node_modules/minimatch/dist/commonjs/index.js
 +++ b/node_modules/minimatch/dist/commonjs/index.js
-@@ -1882,3 +1882,5 @@ exports.minimatch.Minimatch = Minimatch;
+@@ -1882,3 +1882,6 @@ exports.minimatch.Minimatch = Minimatch;
  exports.minimatch.escape = escape_js_1.escape;
  exports.minimatch.unescape = unescape_js_1.unescape;
  //# sourceMappingURL=index.js.map
-+// patch: CJS interop fallback for eslint-plugin-import
-+exports.default = exports.minimatch;
++// patch: restore legacy callable-module interop for consumers that use
++// `require('minimatch')(path, pattern)` (e.g. test-exclude@6, eslint-plugin-import)
++module.exports = Object.assign(exports.minimatch, exports);
