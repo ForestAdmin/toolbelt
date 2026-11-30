@@ -28,12 +28,7 @@ export default class SemanticLayerManager {
   }
 
   async getDescription(elementPath: string): Promise<SemanticLayerDescription> {
-    const response = await agent
-      .get(this.descriptionUrl(elementPath))
-      .set('Authorization', `Bearer ${this.authenticator.getAuthToken()}`)
-      .set('forest-project-id', String(this.projectId))
-      .set('forest-environment-id', String(this.environmentId))
-      .send();
+    const response = await this.request('get', elementPath).send();
 
     return response.body;
   }
@@ -42,17 +37,21 @@ export default class SemanticLayerManager {
     elementPath: string,
     { baseVersionId, text }: { baseVersionId: number | null; text: string },
   ): Promise<SemanticLayerDescription> {
-    const response = await agent
-      .put(this.descriptionUrl(elementPath))
-      .set('Authorization', `Bearer ${this.authenticator.getAuthToken()}`)
-      .set('forest-project-id', String(this.projectId))
-      .set('forest-environment-id', String(this.environmentId))
-      .send({ baseVersionId, text, origin: 'cli' });
+    const response = await this.request('put', elementPath).send({
+      baseVersionId,
+      text,
+      origin: 'cli',
+    });
 
     return response.body;
   }
 
-  private descriptionUrl(elementPath: string): string {
-    return `${this.serverUrl}/api/environments/${this.environmentId}/semantic-layer/descriptions/${elementPath}`;
+  private request(method: 'get' | 'put', elementPath: string) {
+    return agent[method](
+      `${this.serverUrl}/api/environments/${this.environmentId}/semantic-layer/descriptions/${elementPath}`,
+    )
+      .set('Authorization', `Bearer ${this.authenticator.getAuthToken()}`)
+      .set('forest-project-id', String(this.projectId))
+      .set('forest-environment-id', String(this.environmentId));
   }
 }

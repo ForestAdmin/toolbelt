@@ -12,7 +12,7 @@ import readStdin from '../../utils/read-stdin';
 
 type ElementFlags = { collection?: string; field?: string; action?: string; workflow?: string };
 
-export type SemanticLayerElement = {
+type SemanticLayerElement = {
   type: 'collection' | 'field' | 'action' | 'workflow';
   collection: string | null;
   name: string;
@@ -20,12 +20,15 @@ export type SemanticLayerElement = {
   label: string;
 };
 
-export function toElement({
-  collection,
-  field,
-  action,
-  workflow,
-}: ElementFlags): SemanticLayerElement {
+function describeApiError(status: number, response?: { body?: unknown; text?: string }): string {
+  // A non-JSON error page (from a gateway) leaves `body` empty and only fills `text`.
+  const hasJsonBody = response?.body && Object.keys(response.body).length > 0;
+  const detail = extractDetail(hasJsonBody ? response.body : response?.text).replace(/\.$/, '');
+
+  return `${detail} (HTTP ${status})`;
+}
+
+function toElement({ collection, field, action, workflow }: ElementFlags): SemanticLayerElement {
   if (workflow) {
     return {
       type: 'workflow',
@@ -76,7 +79,7 @@ export default class SemanticLayerPatchCommand extends AbstractAuthenticatedComm
   static override args = {
     text: Args.string({
       description: 'The description text. Use "-" to read it from stdin.',
-      // Without this, oclif fills a missing positional from stdin, and `-` must stay ours to read.
+      // Stops oclif from filling a missing text from piped stdin: only an explicit `-` reads it.
       ignoreStdin: true,
       required: true,
     }),
@@ -185,9 +188,12 @@ export default class SemanticLayerPatchCommand extends AbstractAuthenticatedComm
   }
 
   private failOnApiError(error: unknown, element: SemanticLayerElement): never {
-    const { status, response } = error as { status?: number; response?: { body?: unknown } };
-    // 401 keeps flowing to the authenticated-command handler, which asks to log in again.
-    if (!status || status === 401) throw error;
+    const { status, response } = error as {
+      status?: number;
+      response?: { body?: unknown; text?: string };
+    };
+    // 401 and 403 flow to the authenticated-command handler, so every step answers them alike.
+    if (!status || status === 401 || status === 403) throw error;
 
     if (status === 404) {
       this.logger.error(
@@ -195,10 +201,13 @@ export default class SemanticLayerPatchCommand extends AbstractAuthenticatedComm
       );
     } else if (status === 409) {
       this.logger.error(
-        `${extractDetail(response?.body)}. Run the command again to write over the new version.`,
+        `${describeApiError(
+          status,
+          response,
+        )}. Run the command again to write over the new version.`,
       );
     } else {
-      this.logger.error(extractDetail(response?.body));
+      this.logger.error(describeApiError(status, response));
     }
 
     return this.exit(1);

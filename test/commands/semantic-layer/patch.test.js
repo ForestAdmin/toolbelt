@@ -13,6 +13,9 @@ jest.mock('../../../src/utils/read-stdin', () => ({
 const PRODUCTION_ID = 4;
 const DESCRIPTIONS_PATH = `/api/environments/${PRODUCTION_ID}/semantic-layer/descriptions`;
 
+const WORKFLOW_ID = '0b7f1e8e-5d1c-4a5e-9a39-3f2f1f0c2a11';
+const elementNotFound = { errors: [{ status: 404, detail: 'Element not found' }] };
+
 const editor = { id: 7, firstName: 'Ada', lastName: 'Editor', isServiceAccount: false };
 const serviceAccount = { id: 8, firstName: 'Bot', lastName: 'Account', isServiceAccount: true };
 
@@ -133,68 +136,61 @@ describe('semantic-layer:patch', () => {
         env: testEnvWithoutSecret,
         token: 'any',
         commandClass: SemanticLayerPatchCommand,
-        commandArgs: [
-          '-p',
-          '2',
-          '--workflow',
-          '0b7f1e8e-5d1c-4a5e-9a39-3f2f1f0c2a11',
-          'Refund approval',
-        ],
+        commandArgs: ['-p', '2', '--workflow', WORKFLOW_ID, 'Refund approval'],
         api: [
           () => getEnvironmentListValid(),
           () =>
             serverApi()
-              .get(`${DESCRIPTIONS_PATH}/workflows/0b7f1e8e-5d1c-4a5e-9a39-3f2f1f0c2a11`)
+              .get(`${DESCRIPTIONS_PATH}/workflows/${WORKFLOW_ID}`)
               .reply(200, neverDescribed),
           () =>
             serverApi()
-              .put(`${DESCRIPTIONS_PATH}/workflows/0b7f1e8e-5d1c-4a5e-9a39-3f2f1f0c2a11`)
+              .put(`${DESCRIPTIONS_PATH}/workflows/${WORKFLOW_ID}`)
               .reply(200, described('Refund approval', 1)),
         ],
         std: [{ out: 'After:  Refund approval' }],
       }));
   });
 
-  describe('when the field does not exist in production', () => {
-    it('writes nothing, names the field and exits 1', () =>
+  describe.each([
+    [
+      'the field does not exist in production',
+      ['--collection', 'orders', '--field', 'unknown'],
+      'collections/orders/fields/unknown',
+      'Field "unknown" of collection "orders"',
+    ],
+    [
+      'the collection is missing or hidden from the role',
+      ['--collection', 'invoices'],
+      'collections/invoices',
+      'Collection "invoices"',
+    ],
+    [
+      'the workflow was deleted',
+      ['--workflow', WORKFLOW_ID],
+      `workflows/${WORKFLOW_ID}`,
+      `Workflow "${WORKFLOW_ID}"`,
+    ],
+    [
+      'the action is missing from the collection',
+      ['--collection', 'orders', '--action', 'Archive'],
+      'collections/orders/actions/Archive',
+      'Action "Archive" of collection "orders"',
+    ],
+  ])('when %s', (_case, elementArgs, elementPath, label) => {
+    it('writes nothing, names the element and exits 1', () =>
       testCli({
         env: testEnvWithoutSecret,
         token: 'any',
         commandClass: SemanticLayerPatchCommand,
-        commandArgs: ['-p', '2', '--collection', 'orders', '--field', 'unknown', 'Text'],
+        commandArgs: ['-p', '2', ...elementArgs, 'Text'],
         api: [
           () => getEnvironmentListValid(),
-          () =>
-            serverApi()
-              .get(`${DESCRIPTIONS_PATH}/collections/orders/fields/unknown`)
-              .reply(404, { errors: [{ status: 404, detail: 'Element not found' }] }),
+          () => serverApi().get(`${DESCRIPTIONS_PATH}/${elementPath}`).reply(404, elementNotFound),
         ],
         std: [
           {
-            err: '× Field "unknown" of collection "orders" not found in the production environment, or your role cannot reach it.',
-          },
-        ],
-        exitCode: 1,
-      }));
-  });
-
-  describe('when the collection is missing or hidden from the role', () => {
-    it('writes nothing, gives the same answer for both cases and exits 1', () =>
-      testCli({
-        env: testEnvWithoutSecret,
-        token: 'any',
-        commandClass: SemanticLayerPatchCommand,
-        commandArgs: ['-p', '2', '--collection', 'invoices', 'Text'],
-        api: [
-          () => getEnvironmentListValid(),
-          () =>
-            serverApi()
-              .get(`${DESCRIPTIONS_PATH}/collections/invoices`)
-              .reply(404, { errors: [{ status: 404, detail: 'Element not found' }] }),
-        ],
-        std: [
-          {
-            err: '× Collection "invoices" not found in the production environment, or your role cannot reach it.',
+            err: `× ${label} not found in the production environment, or your role cannot reach it.`,
           },
         ],
         exitCode: 1,
@@ -215,9 +211,7 @@ describe('semantic-layer:patch', () => {
               .get(`${DESCRIPTIONS_PATH}/collections/orders`)
               .reply(200, described('Old', 12)),
           () =>
-            serverApi()
-              .put(`${DESCRIPTIONS_PATH}/collections/orders`)
-              .reply(404, { errors: [{ status: 404, detail: 'Element not found' }] }),
+            serverApi().put(`${DESCRIPTIONS_PATH}/collections/orders`).reply(404, elementNotFound),
         ],
         std: [
           {
@@ -228,54 +222,8 @@ describe('semantic-layer:patch', () => {
       }));
   });
 
-  describe('when the workflow was deleted', () => {
-    it('writes nothing, names the workflow and exits 1', () =>
-      testCli({
-        env: testEnvWithoutSecret,
-        token: 'any',
-        commandClass: SemanticLayerPatchCommand,
-        commandArgs: ['-p', '2', '--workflow', '0b7f1e8e-5d1c-4a5e-9a39-3f2f1f0c2a11', 'Text'],
-        api: [
-          () => getEnvironmentListValid(),
-          () =>
-            serverApi()
-              .get(`${DESCRIPTIONS_PATH}/workflows/0b7f1e8e-5d1c-4a5e-9a39-3f2f1f0c2a11`)
-              .reply(404, { errors: [{ status: 404, detail: 'Element not found' }] }),
-        ],
-        std: [
-          {
-            err: '× Workflow "0b7f1e8e-5d1c-4a5e-9a39-3f2f1f0c2a11" not found in the production environment, or your role cannot reach it.',
-          },
-        ],
-        exitCode: 1,
-      }));
-  });
-
-  describe('when the action is missing from the collection', () => {
-    it('names the action and exits 1', () =>
-      testCli({
-        env: testEnvWithoutSecret,
-        token: 'any',
-        commandClass: SemanticLayerPatchCommand,
-        commandArgs: ['-p', '2', '--collection', 'orders', '--action', 'Archive', 'Text'],
-        api: [
-          () => getEnvironmentListValid(),
-          () =>
-            serverApi()
-              .get(`${DESCRIPTIONS_PATH}/collections/orders/actions/Archive`)
-              .reply(404, { errors: [{ status: 404, detail: 'Element not found' }] }),
-        ],
-        std: [
-          {
-            err: '× Action "Archive" of collection "orders" not found in the production environment, or your role cannot reach it.',
-          },
-        ],
-        exitCode: 1,
-      }));
-  });
-
   describe('when the user cannot read the semantic layer of the environment', () => {
-    it('writes nothing, prints the API message and exits 1', () =>
+    it('writes nothing, denies the action and exits 2', () =>
       testCli({
         env: testEnvWithoutSecret,
         token: 'any',
@@ -288,8 +236,8 @@ describe('semantic-layer:patch', () => {
               .get(`${DESCRIPTIONS_PATH}/collections/orders`)
               .reply(403, { errors: [{ status: 403, detail: 'Forbidden' }] }),
         ],
-        std: [{ err: '× Forbidden' }],
-        exitCode: 1,
+        std: [{ err: '× You do not have the right to execute this action on this project' }],
+        exitCode: 2,
       }));
   });
 
@@ -336,7 +284,26 @@ describe('semantic-layer:patch', () => {
               .get(`${DESCRIPTIONS_PATH}/collections/orders`)
               .reply(500, { errors: [{ status: 500, detail: 'Internal server error' }] }),
         ],
-        std: [{ err: '× Internal server error' }],
+        std: [{ err: '× Internal server error (HTTP 500)' }],
+        exitCode: 1,
+      }));
+  });
+
+  describe('when a gateway answers with an error page', () => {
+    it('prints the page text with the status and exits 1', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['-p', '2', '--collection', 'orders', 'Text'],
+        api: [
+          () => getEnvironmentListValid(),
+          () =>
+            serverApi()
+              .get(`${DESCRIPTIONS_PATH}/collections/orders`)
+              .reply(502, 'Bad Gateway', { 'Content-Type': 'text/plain' }),
+        ],
+        std: [{ err: '× Bad Gateway (HTTP 502)' }],
         exitCode: 1,
       }));
   });
@@ -364,7 +331,7 @@ describe('semantic-layer:patch', () => {
   });
 
   describe('when the user is below the Editor level', () => {
-    it('writes nothing, prints the API message and exits 1', () =>
+    it('writes nothing, denies the action and exits 2', () =>
       testCli({
         env: testEnvWithoutSecret,
         token: 'any',
@@ -379,8 +346,8 @@ describe('semantic-layer:patch', () => {
               .put(`${DESCRIPTIONS_PATH}/collections/orders`)
               .reply(403, { errors: [{ status: 403, detail: 'Forbidden' }] }),
         ],
-        std: [{ err: '× Forbidden' }],
-        exitCode: 1,
+        std: [{ err: '× You do not have the right to execute this action on this project' }],
+        exitCode: 2,
       }));
   });
 
@@ -411,7 +378,7 @@ describe('semantic-layer:patch', () => {
         ],
         std: [
           {
-            err: '× The description changed since the version this write was based on. Run the command again to write over the new version.',
+            err: '× The description changed since the version this write was based on (HTTP 409). Run the command again to write over the new version.',
           },
         ],
         exitCode: 1,
@@ -436,7 +403,7 @@ describe('semantic-layer:patch', () => {
                 errors: [{ status: 422, detail: 'A description holds at most 2000 characters' }],
               }),
         ],
-        std: [{ err: '× A description holds at most 2000 characters' }],
+        std: [{ err: '× A description holds at most 2000 characters (HTTP 422)' }],
         exitCode: 1,
       }));
   });
