@@ -190,7 +190,9 @@ export default class SemanticLayerPatchCommand extends AbstractAuthenticatedComm
     if (!status || status === 401) throw error;
 
     if (status === 404) {
-      this.logger.error(`${element.label} not found in the production environment.`);
+      this.logger.error(
+        `${element.label} not found in the production environment, or your role cannot reach it.`,
+      );
     } else if (status === 409) {
       this.logger.error(
         `${extractDetail(response?.body)}. Run the command again to write over the new version.`,

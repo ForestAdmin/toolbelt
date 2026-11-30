@@ -171,7 +171,7 @@ describe('semantic-layer:patch', () => {
         ],
         std: [
           {
-            err: '× Field "unknown" of collection "orders" not found in the production environment.',
+            err: '× Field "unknown" of collection "orders" not found in the production environment, or your role cannot reach it.',
           },
         ],
         exitCode: 1,
