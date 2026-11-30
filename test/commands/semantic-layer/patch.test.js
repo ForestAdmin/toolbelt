@@ -178,6 +178,191 @@ describe('semantic-layer:patch', () => {
       }));
   });
 
+  describe('when the collection is missing or hidden from the role', () => {
+    it('writes nothing, gives the same answer for both cases and exits 1', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['-p', '2', '--collection', 'invoices', 'Text'],
+        api: [
+          () => getEnvironmentListValid(),
+          () =>
+            serverApi()
+              .get(`${DESCRIPTIONS_PATH}/collections/invoices`)
+              .reply(404, { errors: [{ status: 404, detail: 'Element not found' }] }),
+        ],
+        std: [
+          {
+            err: '× Collection "invoices" not found in the production environment, or your role cannot reach it.',
+          },
+        ],
+        exitCode: 1,
+      }));
+  });
+
+  describe('when the collection is removed between the read and the write', () => {
+    it('reports it as not found and exits 1', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['-p', '2', '--collection', 'orders', 'Text'],
+        api: [
+          () => getEnvironmentListValid(),
+          () =>
+            serverApi()
+              .get(`${DESCRIPTIONS_PATH}/collections/orders`)
+              .reply(200, described('Old', 12)),
+          () =>
+            serverApi()
+              .put(`${DESCRIPTIONS_PATH}/collections/orders`)
+              .reply(404, { errors: [{ status: 404, detail: 'Element not found' }] }),
+        ],
+        std: [
+          {
+            err: '× Collection "orders" not found in the production environment, or your role cannot reach it.',
+          },
+        ],
+        exitCode: 1,
+      }));
+  });
+
+  describe('when the workflow was deleted', () => {
+    it('writes nothing, names the workflow and exits 1', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['-p', '2', '--workflow', '0b7f1e8e-5d1c-4a5e-9a39-3f2f1f0c2a11', 'Text'],
+        api: [
+          () => getEnvironmentListValid(),
+          () =>
+            serverApi()
+              .get(`${DESCRIPTIONS_PATH}/workflows/0b7f1e8e-5d1c-4a5e-9a39-3f2f1f0c2a11`)
+              .reply(404, { errors: [{ status: 404, detail: 'Element not found' }] }),
+        ],
+        std: [
+          {
+            err: '× Workflow "0b7f1e8e-5d1c-4a5e-9a39-3f2f1f0c2a11" not found in the production environment, or your role cannot reach it.',
+          },
+        ],
+        exitCode: 1,
+      }));
+  });
+
+  describe('when the action is missing from the collection', () => {
+    it('names the action and exits 1', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['-p', '2', '--collection', 'orders', '--action', 'Archive', 'Text'],
+        api: [
+          () => getEnvironmentListValid(),
+          () =>
+            serverApi()
+              .get(`${DESCRIPTIONS_PATH}/collections/orders/actions/Archive`)
+              .reply(404, { errors: [{ status: 404, detail: 'Element not found' }] }),
+        ],
+        std: [
+          {
+            err: '× Action "Archive" of collection "orders" not found in the production environment, or your role cannot reach it.',
+          },
+        ],
+        exitCode: 1,
+      }));
+  });
+
+  describe('when the user cannot read the semantic layer of the environment', () => {
+    it('writes nothing, prints the API message and exits 1', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['-p', '2', '--collection', 'orders', 'Text'],
+        api: [
+          () => getEnvironmentListValid(),
+          () =>
+            serverApi()
+              .get(`${DESCRIPTIONS_PATH}/collections/orders`)
+              .reply(403, { errors: [{ status: 403, detail: 'Forbidden' }] }),
+        ],
+        std: [{ err: '× Forbidden' }],
+        exitCode: 1,
+      }));
+  });
+
+  describe('when the user is not a member of the project', () => {
+    it('calls no description API and exits 2', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['-p', '2', '--collection', 'orders', 'Text'],
+        api: [() => serverApi().get('/api/projects/2/environments').reply(403)],
+        std: [{ err: '× You do not have the right to execute this action on this project' }],
+        exitCode: 2,
+      }));
+  });
+
+  describe('when the session has expired', () => {
+    it('asks to log in again and exits 10', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['-p', '2', '--collection', 'orders', 'Text'],
+        api: [
+          () => getEnvironmentListValid(),
+          () => serverApi().get(`${DESCRIPTIONS_PATH}/collections/orders`).reply(401),
+        ],
+        std: [{ err: "× Please use 'forest login' to sign in to your Forest account." }],
+        exitCode: 10,
+      }));
+  });
+
+  describe('when the server fails', () => {
+    it('prints the API message and exits 1', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['-p', '2', '--collection', 'orders', 'Text'],
+        api: [
+          () => getEnvironmentListValid(),
+          () =>
+            serverApi()
+              .get(`${DESCRIPTIONS_PATH}/collections/orders`)
+              .reply(500, { errors: [{ status: 500, detail: 'Internal server error' }] }),
+        ],
+        std: [{ err: '× Internal server error' }],
+        exitCode: 1,
+      }));
+  });
+
+  describe('when a name holds characters reserved in a URL', () => {
+    it('keeps each name inside its own path segment', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['-p', '2', '--collection', 'order items', '--field', 'a/b?c', 'Text'],
+        api: [
+          () => getEnvironmentListValid(),
+          () =>
+            serverApi()
+              .get(`${DESCRIPTIONS_PATH}/collections/order%20items/fields/a%2Fb%3Fc`)
+              .reply(200, neverDescribed),
+          () =>
+            serverApi()
+              .put(`${DESCRIPTIONS_PATH}/collections/order%20items/fields/a%2Fb%3Fc`)
+              .reply(200, described('Text', 1)),
+        ],
+        std: [{ out: 'After:  Text' }],
+      }));
+  });
+
   describe('when the user is below the Editor level', () => {
     it('writes nothing, prints the API message and exits 1', () =>
       testCli({
@@ -292,6 +477,47 @@ describe('semantic-layer:patch', () => {
         std: [
           { err: '× Project #2 has no production environment: descriptions are written there.' },
         ],
+        exitCode: 1,
+      }));
+  });
+
+  describe('when the element flags are invalid', () => {
+    it.each([
+      ['no element', ['Text']],
+      ['both a collection and a workflow', ['-c', 'orders', '--workflow', 'w1', 'Text']],
+      ['a field without a collection', ['--field', 'status', 'Text']],
+      ['an action without a collection', ['--action', 'Refund', 'Text']],
+      [
+        'both a field and an action',
+        ['-c', 'orders', '--field', 'status', '--action', 'Refund', 'Text'],
+      ],
+      ['no text', ['-c', 'orders']],
+    ])('refuses %s without calling the API and exits 2', (_, args) =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['-p', '2', ...args],
+        api: [],
+        exitCode: 2,
+        assertNoStdError: false,
+      }),
+    );
+  });
+
+  describe('when "-" is given but nothing is piped', () => {
+    it('calls no API and exits 1', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['-p', '2', '--collection', 'orders', '-'],
+        // Runs once the helper has swapped in its mocked stdin, which is dropped after the test.
+        additionnalStep: plan => {
+          process.stdin.isTTY = true;
+          return plan;
+        },
+        std: [{ err: '× No text piped on stdin.' }],
         exitCode: 1,
       }));
   });
