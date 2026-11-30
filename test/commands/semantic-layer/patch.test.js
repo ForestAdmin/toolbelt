@@ -52,6 +52,7 @@ describe('semantic-layer:patch', () => {
           () =>
             serverApi()
               .get(`${DESCRIPTIONS_PATH}/collections/orders/fields/status`)
+              .matchHeader('authorization', 'Bearer any')
               .matchHeader('forest-project-id', '2')
               .matchHeader('forest-environment-id', String(PRODUCTION_ID))
               .reply(200, described('Old state', 12)),
@@ -62,6 +63,7 @@ describe('semantic-layer:patch', () => {
                 text: 'Order state',
                 origin: 'cli',
               })
+              .matchHeader('authorization', 'Bearer any')
               .reply(200, described('Order state', 13)),
         ],
         std: [
@@ -223,7 +225,7 @@ describe('semantic-layer:patch', () => {
   });
 
   describe('when the user cannot read the semantic layer of the environment', () => {
-    it('writes nothing, denies the action and exits 2', () =>
+    it('writes nothing, prints the API message and exits 1', () =>
       testCli({
         env: testEnvWithoutSecret,
         token: 'any',
@@ -236,8 +238,8 @@ describe('semantic-layer:patch', () => {
               .get(`${DESCRIPTIONS_PATH}/collections/orders`)
               .reply(403, { errors: [{ status: 403, detail: 'Forbidden' }] }),
         ],
-        std: [{ err: '× You do not have the right to execute this action on this project' }],
-        exitCode: 2,
+        std: [{ err: '× Forbidden (HTTP 403)' }],
+        exitCode: 1,
       }));
   });
 
@@ -331,7 +333,7 @@ describe('semantic-layer:patch', () => {
   });
 
   describe('when the user is below the Editor level', () => {
-    it('writes nothing, denies the action and exits 2', () =>
+    it('writes nothing, prints the API message and exits 1', () =>
       testCli({
         env: testEnvWithoutSecret,
         token: 'any',
@@ -346,8 +348,8 @@ describe('semantic-layer:patch', () => {
               .put(`${DESCRIPTIONS_PATH}/collections/orders`)
               .reply(403, { errors: [{ status: 403, detail: 'Forbidden' }] }),
         ],
-        std: [{ err: '× You do not have the right to execute this action on this project' }],
-        exitCode: 2,
+        std: [{ err: '× Forbidden (HTTP 403)' }],
+        exitCode: 1,
       }));
   });
 
@@ -487,5 +489,35 @@ describe('semantic-layer:patch', () => {
         std: [{ err: '× No text piped on stdin.' }],
         exitCode: 1,
       }));
+  });
+
+  describe('when "-" is given without a project id', () => {
+    it('refuses to prompt for a project, calls no API and exits 1', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['--collection', 'orders', '-'],
+        std: [{ err: '× Reading the text from stdin disables the project prompt: pass -p.' }],
+        exitCode: 1,
+      }));
+  });
+
+  describe('when an element name is a dot segment', () => {
+    it.each([
+      ['a field', ['--collection', 'orders', '--field', '..']],
+      ['an action', ['--collection', 'orders', '--action', '.']],
+      ['a collection', ['--collection', '..']],
+      ['a workflow', ['--workflow', '..']],
+    ])('refuses %s named after one without calling the API and exits 1', (_, elementArgs) =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['-p', '2', ...elementArgs, 'Text'],
+        std: [{ err: '× An element name cannot be "." or "..".' }],
+        exitCode: 1,
+      }),
+    );
   });
 });

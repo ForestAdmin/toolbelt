@@ -78,7 +78,7 @@ export default class SemanticLayerPatchCommand extends AbstractAuthenticatedComm
 
   static override args = {
     text: Args.string({
-      description: 'The description text. Use "-" to read it from stdin.',
+      description: 'The description text. Use "-" to read it from stdin, with -p.',
       // Stops oclif from filling a missing text from piped stdin: only an explicit `-` reads it.
       ignoreStdin: true,
       required: true,
@@ -123,6 +123,19 @@ export default class SemanticLayerPatchCommand extends AbstractAuthenticatedComm
 
   protected async runAuthenticated(): Promise<void> {
     const { args, flags } = await this.parse(SemanticLayerPatchCommand);
+
+    const names = [flags.collection, flags.field, flags.action, flags.workflow];
+    // `new URL` resolves these as path segments, which would target the parent element.
+    if (names.some(name => name === '.' || name === '..')) {
+      this.logger.error('An element name cannot be "." or "..".');
+      this.exit(1);
+    }
+
+    if (args.text === '-' && flags.projectId === undefined) {
+      this.logger.error('Reading the text from stdin disables the project prompt: pass -p.');
+      this.exit(1);
+    }
+
     const element = toElement(flags);
 
     const text = (await this.readText(args.text)).trim();
@@ -192,8 +205,8 @@ export default class SemanticLayerPatchCommand extends AbstractAuthenticatedComm
       status?: number;
       response?: { body?: unknown; text?: string };
     };
-    // 401 and 403 flow to the authenticated-command handler, so every step answers them alike.
-    if (!status || status === 401 || status === 403) throw error;
+    // 401 keeps flowing to the authenticated-command handler, which asks to log in again.
+    if (!status || status === 401) throw error;
 
     if (status === 404) {
       this.logger.error(
