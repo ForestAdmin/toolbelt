@@ -12,6 +12,7 @@ import { matchesWhitelist } from '../../services/layout/patch-rules';
 import { explainApiError } from '../../services/layout/plan-format';
 import { resolveCommandScope } from '../../services/layout/resolve-command-scope';
 import { LAYOUT_DOMAINS } from '../../services/layout/types';
+import readStdin from '../../utils/read-stdin';
 
 /**
  * Domains this command accepts. Scoped to the layout-only domains on purpose:
@@ -25,53 +26,6 @@ type PatchInput = Partial<Record<LayoutDomain, RawOp[]>>;
 
 const OP_PREFIX: Record<string, string> = { add: '+', remove: '-', replace: '~' };
 
-const STDIN_FIRST_BYTE_TIMEOUT_MS = 10_000;
-
-function readStdin(): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let data = '';
-    let timeout: ReturnType<typeof setTimeout>;
-
-    // Detach our listeners and release stdin on every exit path: a lingering
-    // flowing-mode listener would keep the event loop alive and hang the CLI.
-    const cleanup = () => {
-      clearTimeout(timeout);
-      process.stdin.removeAllListeners('data');
-      process.stdin.removeAllListeners('end');
-      process.stdin.removeAllListeners('error');
-      process.stdin.pause();
-    };
-
-    // In a spawned process with an open-but-silent stdin, `isTTY` is undefined
-    // and `end` never fires (oclif's own parser defends against the same hang):
-    // give the FIRST byte a deadline, then let a slow-but-real pipe stream for
-    // as long as it needs.
-    timeout = setTimeout(() => {
-      cleanup();
-      reject(
-        new Error(
-          `No data received on stdin after ${STDIN_FIRST_BYTE_TIMEOUT_MS / 1000}s. ` +
-            'Pass a JSON file argument, or pipe the patch via stdin.',
-        ),
-      );
-    }, STDIN_FIRST_BYTE_TIMEOUT_MS);
-
-    process.stdin.setEncoding('utf8');
-    process.stdin.on('data', chunk => {
-      clearTimeout(timeout);
-      data += chunk;
-    });
-    process.stdin.on('end', () => {
-      cleanup();
-      resolve(data);
-    });
-    process.stdin.on('error', error => {
-      cleanup();
-      reject(error);
-    });
-  });
-}
-
 async function readRawInput(filePath: string | undefined): Promise<string> {
   if (!filePath || filePath === '-') {
     if (process.stdin.isTTY) {
@@ -82,7 +36,7 @@ async function readRawInput(filePath: string | undefined): Promise<string> {
       );
     }
 
-    return readStdin();
+    return readStdin('Pass a JSON file argument, or pipe the patch via stdin.');
   }
 
   return readFile(path.resolve(process.cwd(), filePath), 'utf8');
