@@ -503,21 +503,66 @@ describe('semantic-layer:patch', () => {
       }));
   });
 
-  describe('when an element name is a dot segment', () => {
+  describe('when an element name is empty or a dot segment', () => {
     it.each([
-      ['a field', ['--collection', 'orders', '--field', '..']],
-      ['an action', ['--collection', 'orders', '--action', '.']],
-      ['a collection', ['--collection', '..']],
-      ['a workflow', ['--workflow', '..']],
-    ])('refuses %s named after one without calling the API and exits 1', (_, elementArgs) =>
+      ['an empty field', ['--collection', 'orders', '--field', '']],
+      ['an empty action', ['--collection', 'orders', '--action', '']],
+      ['a field named ".."', ['--collection', 'orders', '--field', '..']],
+      ['an action named "."', ['--collection', 'orders', '--action', '.']],
+      ['a collection named ".."', ['--collection', '..']],
+      ['a workflow named ".."', ['--workflow', '..']],
+    ])('refuses %s without calling the API and exits 1', (_, elementArgs) =>
       testCli({
         env: testEnvWithoutSecret,
         token: 'any',
         commandClass: SemanticLayerPatchCommand,
         commandArgs: ['-p', '2', ...elementArgs, 'Text'],
-        std: [{ err: '× An element name cannot be "." or "..".' }],
+        std: [{ err: '× An element name cannot be empty, "." or "..".' }],
         exitCode: 1,
       }),
     );
+  });
+
+  describe('when the workflow is not given by its UUID', () => {
+    it('points to layout:pull without calling the API and exits 1', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['-p', '2', '--workflow', '42', 'Text'],
+        std: [{ err: '× The workflow must be given by its UUID, as listed by layout:pull.' }],
+        exitCode: 1,
+      }));
+  });
+
+  describe('when the project does not exist', () => {
+    it('names the project, calls no description API and exits 1', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['-p', '2', '--collection', 'orders', 'Text'],
+        api: [() => serverApi().get('/api/projects/2/environments').reply(404)],
+        std: [{ err: '× Project #2 not found, or you are not a member of it.' }],
+        exitCode: 1,
+      }));
+  });
+
+  describe('when the server is unreachable while listing environments', () => {
+    it('prints the status and exits 1', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['-p', '2', '--collection', 'orders', 'Text'],
+        api: [
+          () =>
+            serverApi()
+              .get('/api/projects/2/environments')
+              .reply(502, 'Bad Gateway', { 'Content-Type': 'text/plain' }),
+        ],
+        std: [{ err: '× Bad Gateway (HTTP 502)' }],
+        exitCode: 1,
+      }));
   });
 });

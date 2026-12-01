@@ -10,6 +10,8 @@ import SemanticLayerManager from '../../services/semantic-layer-manager';
 import withCurrentProject from '../../services/with-current-project';
 import readStdin from '../../utils/read-stdin';
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 type ElementFlags = { collection?: string; field?: string; action?: string; workflow?: string };
 
 type SemanticLayerElement = {
@@ -102,7 +104,7 @@ export default class SemanticLayerPatchCommand extends AbstractAuthenticatedComm
       exclusive: ['field'],
     }),
     workflow: Flags.string({
-      description: 'Workflow id.',
+      description: 'Workflow UUID, as listed by layout:pull.',
       exactlyOne: ['collection', 'workflow'],
     }),
     projectId: Flags.integer({
@@ -125,9 +127,15 @@ export default class SemanticLayerPatchCommand extends AbstractAuthenticatedComm
     const { args, flags } = await this.parse(SemanticLayerPatchCommand);
 
     const names = [flags.collection, flags.field, flags.action, flags.workflow];
-    // `new URL` resolves these as path segments, which would target the parent element.
-    if (names.some(name => name === '.' || name === '..')) {
-      this.logger.error('An element name cannot be "." or "..".');
+    // An empty name is read as an absent flag, and `new URL` resolves "." and ".." as path
+    // segments: all three would target the parent element.
+    if (names.some(name => name === '' || name === '.' || name === '..')) {
+      this.logger.error('An element name cannot be empty, "." or "..".');
+      this.exit(1);
+    }
+
+    if (flags.workflow !== undefined && !UUID.test(flags.workflow)) {
+      this.logger.error('The workflow must be given by its UUID, as listed by layout:pull.');
       this.exit(1);
     }
 
@@ -145,7 +153,18 @@ export default class SemanticLayerPatchCommand extends AbstractAuthenticatedComm
     }
 
     const config = await withCurrentProject({ ...this.env, projectId: flags.projectId });
-    const environments = await new EnvironmentManager(config).listEnvironments();
+    let environments: Array<{ id: number; name: string; type: string }>;
+    try {
+      environments = await new EnvironmentManager(config).listEnvironments();
+    } catch (error) {
+      // A non-member gets 403 here: the authenticated-command handler names that case.
+      if ((error as { status?: number }).status === 403) throw error;
+      this.failOnApiError(
+        error,
+        `Project #${config.projectId} not found, or you are not a member of it.`,
+      );
+    }
+
     const production = environments.find(environment => environment.type === 'production');
     if (!production) {
       this.logger.error(
@@ -164,7 +183,10 @@ export default class SemanticLayerPatchCommand extends AbstractAuthenticatedComm
         text,
       });
     } catch (error) {
-      this.failOnApiError(error, element);
+      this.failOnApiError(
+        error,
+        `${element.label} not found in the production environment, or your role cannot reach it.`,
+      );
     }
 
     if (flags.json) {
@@ -192,7 +214,7 @@ export default class SemanticLayerPatchCommand extends AbstractAuthenticatedComm
 
     if (process.stdin.isTTY) {
       this.logger.error(
-        'No text piped on stdin. Example: echo "Order state" | forest semantic-layer:patch -c orders --field status -',
+        'No text piped on stdin. Example: echo "Order state" | forest semantic-layer:patch -p 1 -c orders --field status -',
       );
       this.exit(1);
     }
@@ -200,7 +222,7 @@ export default class SemanticLayerPatchCommand extends AbstractAuthenticatedComm
     return readStdin('Pipe the description text via stdin, or pass it as the last argument.');
   }
 
-  private failOnApiError(error: unknown, element: SemanticLayerElement): never {
+  private failOnApiError(error: unknown, notFoundMessage: string): never {
     const { status, response } = error as {
       status?: number;
       response?: { body?: unknown; text?: string };
@@ -209,9 +231,7 @@ export default class SemanticLayerPatchCommand extends AbstractAuthenticatedComm
     if (!status || status === 401) throw error;
 
     if (status === 404) {
-      this.logger.error(
-        `${element.label} not found in the production environment, or your role cannot reach it.`,
-      );
+      this.logger.error(notFoundMessage);
     } else if (status === 409) {
       this.logger.error(
         `${describeApiError(
