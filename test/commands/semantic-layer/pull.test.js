@@ -350,4 +350,131 @@ describe('semantic-layer:pull', () => {
         }),
       ));
   });
+
+  describe('when the folder holds a collection file no pull wrote', () => {
+    it('without a terminal and without --yes, overwrites nothing and exits 1', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        fs.writeFileSync(path.join(directory, 'orders.json'), editedOrders);
+
+        await runPull(directory, {
+          std: [
+            { err: `× ${directory} holds changes not pushed yet: pass --yes to overwrite them.` },
+          ],
+          exitCode: 1,
+        });
+
+        expect(fs.readFileSync(path.join(directory, 'orders.json'), 'utf8')).toBe(editedOrders);
+      });
+    });
+  });
+
+  describe('when the user confirms the overwrite in a terminal', () => {
+    it('writes the descriptions of Forest over the local changes', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writePreviousPull(directory, editedOrders);
+
+        await runPull(directory, {
+          additionnalStep: plan => {
+            process.stdin.isTTY = true;
+            return plan;
+          },
+          prompts: [
+            {
+              in: [
+                {
+                  message: `${directory} holds changes not pushed yet. Overwrite them?`,
+                  name: 'confirm',
+                  type: 'confirm',
+                  default: false,
+                },
+              ],
+              out: { confirm: true },
+            },
+          ],
+          api: pullApi(),
+          std: [{ out: '2 collections pulled' }],
+        });
+
+        expect(readJson(path.join(directory, 'orders.json'))).toStrictEqual(ordersFile);
+      });
+    });
+  });
+
+  describe('when the folder was pulled before and no project id is given', () => {
+    it('pulls the project of the previous pull without a terminal', () =>
+      inTemporaryDirectory(directory => {
+        writePreviousPull(directory, JSON.stringify(ordersFile));
+
+        return runPull(directory, {
+          commandArgs: ['--dir', directory],
+          api: pullApi(),
+          std: [{ out: '2 collections pulled' }],
+        });
+      }));
+  });
+
+  describe('when a collection read fails after the coverage call', () => {
+    it('writes nothing, says the collection was removed and exits 1', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        await runPull(directory, {
+          api: [
+            () => getEnvironmentListValid(),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .reply(200, {
+                  roles: null,
+                  collections: [{ name: 'orders' }, { name: 'customers' }],
+                }),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/collections/orders`)
+                .reply(404, { errors: [{ status: 404, detail: 'Collection not found' }] }),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/collections/customers`)
+                .reply(200, customersLayer),
+          ],
+          std: [
+            {
+              err: '× A collection was removed from the production environment during the pull: run the command again.',
+            },
+          ],
+          exitCode: 1,
+        });
+
+        expect(fs.readdirSync(directory)).toStrictEqual([]);
+      });
+    });
+  });
+
+  describe('when the previous pull names a collection that is not a plain file name', () => {
+    it('removes no file outside the folder', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        const folder = path.join(directory, 'semantic-layer');
+        fs.mkdirSync(folder);
+        fs.writeFileSync(path.join(directory, 'outside.json'), '{}');
+        fs.writeFileSync(
+          path.join(folder, '.pull-state.json'),
+          JSON.stringify({ projectId: 2, collections: { '../outside': {} } }),
+        );
+
+        await runPull(folder, {
+          commandArgs: ['-p', '2', '--dir', folder, '--yes'],
+          api: pullApi(),
+          std: [{ out: '2 collections pulled' }],
+        });
+
+        expect(fs.existsSync(path.join(directory, 'outside.json'))).toBe(true);
+      });
+    });
+  });
 });

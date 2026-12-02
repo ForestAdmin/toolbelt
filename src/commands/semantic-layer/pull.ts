@@ -2,15 +2,16 @@ import type { SemanticLayerCollection } from '../../services/semantic-layer-mana
 import type { Config } from '@oclif/core';
 
 import { Flags } from '@oclif/core';
-import path from 'path';
 
 import AbstractSemanticLayerCommand from '../../abstract-semantic-layer-command';
 import {
   DEFAULT_DIRECTORY,
   hasLocalChanges,
+  isPlainFileName,
   readPullState,
   writePull,
 } from '../../services/semantic-layer-files';
+import mapInBatches from '../../utils/map-in-batches';
 
 export default class SemanticLayerPullCommand extends AbstractSemanticLayerCommand {
   private readonly inquirer: { prompt(questions: unknown): Promise<{ confirm: boolean }> };
@@ -46,14 +47,15 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
   protected async runAuthenticated(): Promise<void> {
     const { flags } = await this.parse(SemanticLayerPullCommand);
     const interactive = Boolean(process.stdin.isTTY);
+    const previousState = readPullState(flags.dir);
+    const requestedProjectId = flags.projectId ?? previousState?.projectId;
 
-    if (!interactive && flags.projectId === undefined) {
+    if (!interactive && requestedProjectId === undefined) {
       this.logger.error('Without a terminal, the CLI cannot ask for the project: pass -p.');
       this.exit(1);
     }
 
-    const previousState = readPullState(flags.dir);
-    if (previousState && !flags.yes && hasLocalChanges(flags.dir, previousState)) {
+    if (!flags.yes && hasLocalChanges(flags.dir, previousState)) {
       if (!interactive) {
         this.logger.error(
           `${flags.dir} holds changes not pushed yet: pass --yes to overwrite them.`,
@@ -75,15 +77,16 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
       }
     }
 
-    const { manager, productionName, projectId } = await this.connectToProduction(flags.projectId);
+    const { manager, productionName, projectId } = await this.connectToProduction(
+      requestedProjectId,
+    );
     let collections: Array<{ name: string; layer: SemanticLayerCollection }>;
     try {
       const coverage = await manager.getCoverage();
-      collections = await Promise.all(
-        coverage.collections
-          // Collection names become file names: one that is not a plain file name stays out.
-          .filter(({ name }) => path.basename(name) === name && !name.startsWith('.'))
-          .map(async ({ name }) => ({ name, layer: await manager.getCollection(name) })),
+      collections = await mapInBatches(
+        // Collection names become file names: one that is not a plain file name stays out.
+        coverage.collections.filter(({ name }) => isPlainFileName(name)),
+        async ({ name }) => ({ name, layer: await manager.getCollection(name) }),
       );
     } catch (error) {
       this.failOnApiError(

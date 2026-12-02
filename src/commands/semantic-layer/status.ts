@@ -13,11 +13,13 @@ import {
   MAX_DESCRIPTION_LENGTH,
   closestName,
   fileElements,
+  findLocalChanges,
   parseCollectionFile,
   readCollectionFiles,
   readPullState,
   serverElements,
 } from '../../services/semantic-layer-files';
+import mapInBatches from '../../utils/map-in-batches';
 
 type Problem = { file: string; element?: Element; message: string };
 
@@ -81,19 +83,22 @@ function compareWithForest(
         message: `${text.length} characters, over the limit of ${MAX_DESCRIPTION_LENGTH}.`,
       });
     }
-
-    if (text === (pulled[element.key]?.text ?? '')) return;
-
-    if (!text.trim() && server.description.text) {
-      report.problems.push({
-        file: fileName,
-        element,
-        message: 'emptied while Forest has a description. The CLI does not remove descriptions.',
-      });
-    }
-
-    report.localChanges.push(element);
   });
+
+  const texts = new Map(fileElements(file).map(({ element, text }) => [element.key, text]));
+  findLocalChanges(file, pulled)
+    .filter(({ key }) => currentByKey.has(key))
+    .forEach(element => {
+      if (!texts.get(element.key).trim() && currentByKey.get(element.key).description.text) {
+        report.problems.push({
+          file: fileName,
+          element,
+          message: 'emptied while Forest has a description. The CLI does not remove descriptions.',
+        });
+      }
+
+      report.localChanges.push(element);
+    });
 
   report.changedInForest = current.filter(
     ({ element, description }) =>
@@ -131,10 +136,8 @@ export default class SemanticLayerStatusCommand extends AbstractSemanticLayerCom
     }
 
     const { manager } = await this.connectToProduction(flags.projectId ?? state.projectId);
-    const reports = await Promise.all(
-      readCollectionFiles(flags.dir).map(({ collection, raw }) =>
-        this.checkFile(manager, state, collection, raw),
-      ),
+    const reports = await mapInBatches(readCollectionFiles(flags.dir), ({ collection, raw }) =>
+      this.checkFile(manager, state, collection, raw),
     );
     const report: Report = {
       problems: reports.flatMap(({ problems }) => problems),
@@ -207,7 +210,10 @@ export default class SemanticLayerStatusCommand extends AbstractSemanticLayerCom
     } catch (error) {
       if ((error as { status?: number }).status !== 404) this.failOnApiError(error, '');
 
-      const suggestion = closestName(collection, Object.keys(state.collections));
+      const suggestion = closestName(
+        collection,
+        Object.keys(state.collections).filter(name => name !== collection),
+      );
       report.problems.push({
         file: fileName,
         message: `unknown collection, or your role cannot reach it.${

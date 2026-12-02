@@ -347,4 +347,53 @@ describe('semantic-layer:status', () => {
         });
       }));
   });
+
+  describe('when the role no longer reaches a pulled collection', () => {
+    it('does not suggest the same collection', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          api: [
+            () => getEnvironmentListValid(),
+            () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, ordersLayer),
+            () =>
+              serverApi()
+                .get(`${COLLECTIONS_PATH}/customers`)
+                .reply(404, { errors: [{ status: 404, detail: 'Collection not found' }] }),
+          ],
+          std: [
+            { out: 'customers.json: unknown collection, or your role cannot reach it.' },
+            { not: 'Did you mean "customers"' },
+          ],
+          exitCode: 1,
+        });
+      }));
+  });
+
+  describe('when a file holds another collection than its name', () => {
+    it('lists it as a problem and exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { customers: { ...customersFile, collection: 'clients' } });
+
+        return runStatus(directory, {
+          api: ordersOnlyApi(),
+          std: [{ out: 'customers.json: "collection" must be "customers", the name of the file.' }],
+          exitCode: 1,
+        });
+      }));
+  });
+
+  describe('when a description is not a string', () => {
+    it('lists it as a problem and exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { customers: { ...customersFile, fields: { email: 5 } } });
+
+        return runStatus(directory, {
+          api: ordersOnlyApi(),
+          std: [{ out: 'customers.json: "fields.email" must be a string.' }],
+          exitCode: 1,
+        });
+      }));
+  });
 });

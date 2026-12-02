@@ -214,19 +214,28 @@ export function readPullState(directory: string): PullState | null {
   return JSON.parse(readFileSync(statePath, 'utf8'));
 }
 
-export function hasLocalChanges(directory: string, state: PullState): boolean {
-  return readCollectionFiles(directory)
-    .filter(({ collection }) => state.collections[collection])
-    .some(({ collection, raw }) => {
-      const { file } = parseCollectionFile(collection, raw);
-      if (!file) return true;
+export function isPlainFileName(name: string): boolean {
+  return path.basename(name) === name && !name.startsWith('.');
+}
 
-      const pulled = state.collections[collection];
+export function findLocalChanges(
+  file: CollectionFile,
+  pulled: PullState['collections'][string],
+): Element[] {
+  return fileElements(file)
+    .filter(({ element, text }) => text !== (pulled[element.key]?.text ?? ''))
+    .map(({ element }) => element);
+}
 
-      return fileElements(file).some(
-        ({ element, text }) => text !== (pulled[element.key]?.text ?? ''),
-      );
-    });
+export function hasLocalChanges(directory: string, state: PullState | null): boolean {
+  return readCollectionFiles(directory).some(({ collection, raw }) => {
+    const pulled = state?.collections[collection];
+    if (!pulled) return true;
+
+    const { file } = parseCollectionFile(collection, raw);
+
+    return !file || findLocalChanges(file, pulled).length > 0;
+  });
 }
 
 export function writePull(
@@ -239,7 +248,7 @@ export function writePull(
 
   const pulledNames = new Set(collections.map(({ name }) => name));
   Object.keys(previousState?.collections ?? {})
-    .filter(name => !pulledNames.has(name))
+    .filter(name => !pulledNames.has(name) && isPlainFileName(name))
     .map(name => path.join(directory, `${name}.json`))
     .filter(filePath => existsSync(filePath))
     .forEach(filePath => unlinkSync(filePath));
