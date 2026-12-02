@@ -1,0 +1,353 @@
+const fs = require('fs');
+const nock = require('nock');
+const os = require('os');
+const path = require('path');
+
+const testCli = require('../test-cli-helper/test-cli');
+const SemanticLayerPullCommand = require('../../../src/commands/semantic-layer/pull').default;
+const { getEnvironmentListValid } = require('../../fixtures/api');
+const { testEnvWithoutSecret } = require('../../fixtures/env');
+
+const PRODUCTION_ID = 4;
+const SEMANTIC_LAYER_PATH = `/api/environments/${PRODUCTION_ID}/semantic-layer`;
+
+const WORKFLOW_ID = '0b7f1e8e-5d1c-4a5e-9a39-3f2f1f0c2a11';
+
+const described = (text, versionId) => ({
+  hasVersion: true,
+  text,
+  versionId,
+  origin: 'cli',
+  author: { id: 7, firstName: 'Ada', lastName: 'Editor', isServiceAccount: false },
+  updatedAt: '2026-11-30T10:00:00.000Z',
+});
+
+const neverDescribed = {
+  hasVersion: false,
+  text: null,
+  versionId: null,
+  origin: null,
+  author: null,
+  updatedAt: null,
+};
+
+const ordersLayer = {
+  collection: described('Customer orders', 10),
+  fields: { id: neverDescribed, status: described('Order state', 11) },
+  actions: { Refund: neverDescribed },
+  workflows: [{ id: WORKFLOW_ID, name: 'KYC review', description: neverDescribed }],
+};
+
+const customersLayer = {
+  collection: neverDescribed,
+  fields: { email: neverDescribed },
+  actions: {},
+  workflows: [],
+};
+
+const ordersFile = {
+  collection: 'orders',
+  description: 'Customer orders',
+  fields: { id: '', status: 'Order state' },
+  actions: { Refund: '' },
+  workflows: { [WORKFLOW_ID]: { name: 'KYC review', description: '' } },
+};
+
+const ordersPulled = {
+  collection: { versionId: 10, text: 'Customer orders' },
+  'field/id': { versionId: null, text: '' },
+  'field/status': { versionId: 11, text: 'Order state' },
+  'action/Refund': { versionId: null, text: '' },
+  [`workflow/${WORKFLOW_ID}`]: { versionId: null, text: '' },
+};
+
+const serverApi = () => nock('http://localhost:3001');
+
+const pullApi = () => [
+  () => getEnvironmentListValid(),
+  () =>
+    serverApi()
+      .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+      .matchHeader('forest-project-id', '2')
+      .reply(200, { roles: null, collections: [{ name: 'orders' }, { name: 'customers' }] }),
+  () => serverApi().get(`${SEMANTIC_LAYER_PATH}/collections/orders`).reply(200, ordersLayer),
+  () => serverApi().get(`${SEMANTIC_LAYER_PATH}/collections/customers`).reply(200, customersLayer),
+];
+
+const inTemporaryDirectory = async run => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'semantic-layer-pull-'));
+  try {
+    return await run(directory);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+};
+
+const readJson = filePath => JSON.parse(fs.readFileSync(filePath, 'utf8'));
+
+const writePreviousPull = (directory, ordersContent) => {
+  fs.writeFileSync(path.join(directory, 'orders.json'), ordersContent);
+  fs.writeFileSync(
+    path.join(directory, '.pull-state.json'),
+    JSON.stringify({ projectId: 2, collections: { orders: ordersPulled } }),
+  );
+};
+
+const runPull = (directory, options) =>
+  testCli({
+    env: testEnvWithoutSecret,
+    token: 'any',
+    commandClass: SemanticLayerPullCommand,
+    commandArgs: ['-p', '2', '--dir', directory],
+    ...options,
+  });
+
+const editedOrders = JSON.stringify({ ...ordersFile, description: 'Edited locally' });
+
+describe('semantic-layer:pull', () => {
+  describe('when an editor pulls', () => {
+    it('writes one file per reachable collection, with "" for what has no description', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        await runPull(directory, {
+          api: pullApi(),
+          std: [{ out: `2 collections pulled from name2 into ${directory}.` }],
+        });
+
+        expect(fs.readdirSync(directory).sort()).toStrictEqual([
+          '.pull-state.json',
+          'customers.json',
+          'orders.json',
+        ]);
+        expect(readJson(path.join(directory, 'orders.json'))).toStrictEqual(ordersFile);
+        expect(readJson(path.join(directory, 'customers.json'))).toStrictEqual({
+          collection: 'customers',
+          description: '',
+          fields: { email: '' },
+          actions: {},
+          workflows: {},
+        });
+        expect(readJson(path.join(directory, '.pull-state.json'))).toStrictEqual({
+          projectId: 2,
+          collections: {
+            orders: ordersPulled,
+            customers: {
+              collection: { versionId: null, text: '' },
+              'field/email': { versionId: null, text: '' },
+            },
+          },
+        });
+      });
+    });
+
+    it('keeps the fields in the order the server sends them', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        await runPull(directory, { api: pullApi(), std: [{ out: 'pulled' }] });
+
+        expect(Object.keys(readJson(path.join(directory, 'orders.json')).fields)).toStrictEqual([
+          'id',
+          'status',
+        ]);
+      });
+    });
+  });
+
+  describe('when the role no longer reaches a collection of the previous pull', () => {
+    it('writes no file for it and removes the one from the previous pull', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        fs.writeFileSync(
+          path.join(directory, 'cards.json'),
+          JSON.stringify({
+            collection: 'cards',
+            description: '',
+            fields: {},
+            actions: {},
+            workflows: {},
+          }),
+        );
+        fs.writeFileSync(
+          path.join(directory, '.pull-state.json'),
+          JSON.stringify({
+            projectId: 2,
+            collections: { cards: { collection: { versionId: null, text: '' } } },
+          }),
+        );
+
+        await runPull(directory, { api: pullApi(), std: [{ out: '2 collections pulled' }] });
+
+        expect(fs.existsSync(path.join(directory, 'cards.json'))).toBe(false);
+      });
+    });
+  });
+
+  describe('when --json is given', () => {
+    it('prints the folder and the collections pulled', () =>
+      inTemporaryDirectory(directory =>
+        runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--json'],
+          api: pullApi(),
+          std: [{ out: { directory, collections: ['orders', 'customers'] } }],
+        }),
+      ));
+  });
+
+  describe('when local files hold changes not pushed yet', () => {
+    it('without a terminal and without --yes, overwrites nothing and exits 1', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writePreviousPull(directory, editedOrders);
+
+        await runPull(directory, {
+          std: [
+            { err: `× ${directory} holds changes not pushed yet: pass --yes to overwrite them.` },
+          ],
+          exitCode: 1,
+        });
+
+        expect(fs.readFileSync(path.join(directory, 'orders.json'), 'utf8')).toBe(editedOrders);
+      });
+    });
+
+    it('with --yes, overwrites them', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writePreviousPull(directory, editedOrders);
+
+        await runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--yes'],
+          api: pullApi(),
+          std: [{ out: '2 collections pulled' }],
+        });
+
+        expect(readJson(path.join(directory, 'orders.json'))).toStrictEqual(ordersFile);
+      });
+    });
+
+    it('in a terminal, asks and overwrites nothing when the user declines', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writePreviousPull(directory, editedOrders);
+
+        await runPull(directory, {
+          // Runs once the helper has swapped in its mocked stdin, which is dropped after the test.
+          additionnalStep: plan => {
+            process.stdin.isTTY = true;
+            return plan;
+          },
+          prompts: [
+            {
+              in: [
+                {
+                  message: `${directory} holds changes not pushed yet. Overwrite them?`,
+                  name: 'confirm',
+                  type: 'confirm',
+                  default: false,
+                },
+              ],
+              out: { confirm: false },
+            },
+          ],
+          std: [{ out: 'Aborted: no file was written.' }],
+          assertNoStdError: false,
+        });
+
+        expect(fs.readFileSync(path.join(directory, 'orders.json'), 'utf8')).toBe(editedOrders);
+      });
+    });
+
+    it('treats a file that is no longer valid JSON as a change', () =>
+      inTemporaryDirectory(directory => {
+        writePreviousPull(directory, '{ "collection": ');
+
+        return runPull(directory, {
+          std: [{ err: 'holds changes not pushed yet' }],
+          exitCode: 1,
+        });
+      }));
+  });
+
+  describe('when the local files match the previous pull', () => {
+    it('overwrites them without asking', () =>
+      inTemporaryDirectory(directory => {
+        writePreviousPull(directory, JSON.stringify(ordersFile));
+
+        return runPull(directory, { api: pullApi(), std: [{ out: '2 collections pulled' }] });
+      }));
+  });
+
+  describe('when there is no terminal and no project id', () => {
+    it('asks nothing, calls no API and exits 1', () =>
+      inTemporaryDirectory(directory =>
+        runPull(directory, {
+          commandArgs: ['--dir', directory],
+          std: [{ err: '× Without a terminal, the CLI cannot ask for the project: pass -p.' }],
+          exitCode: 1,
+        }),
+      ));
+  });
+
+  describe('when the server names a collection that is not a plain file name', () => {
+    it('writes no file outside the folder', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        await runPull(directory, {
+          api: [
+            () => getEnvironmentListValid(),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .reply(200, { roles: null, collections: [{ name: '../outside' }, { name: '..' }] }),
+          ],
+          std: [{ out: '0 collections pulled' }],
+        });
+
+        expect(fs.existsSync(path.join(directory, '..', 'outside.json'))).toBe(false);
+      });
+    });
+  });
+
+  describe('when the user cannot read the semantic layer', () => {
+    it('writes nothing, prints the API message and exits 1', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        await runPull(directory, {
+          api: [
+            () => getEnvironmentListValid(),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .reply(403, { errors: [{ status: 403, detail: 'Forbidden' }] }),
+          ],
+          std: [{ err: '× Forbidden (HTTP 403)' }],
+          exitCode: 1,
+        });
+
+        expect(fs.readdirSync(directory)).toStrictEqual([]);
+      });
+    });
+  });
+
+  describe('when the session has expired', () => {
+    it('asks to log in again and exits 10', () =>
+      inTemporaryDirectory(directory =>
+        runPull(directory, {
+          api: [
+            () => getEnvironmentListValid(),
+            () => serverApi().get(`${SEMANTIC_LAYER_PATH}/coverage`).reply(401),
+          ],
+          std: [{ err: "× Please use 'forest login' to sign in to your Forest account." }],
+          exitCode: 10,
+        }),
+      ));
+  });
+});
