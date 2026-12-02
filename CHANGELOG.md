@@ -1,3 +1,10 @@
+# [5.28.0](https://github.com/ForestAdmin/toolbelt/compare/v5.27.5...v5.28.0) (2026-12-02)
+
+
+### Features
+
+* **semantic-layer:** add the semantic-layer:patch command to write one description ([#870](https://github.com/ForestAdmin/toolbelt/issues/870)) ([1797b07](https://github.com/ForestAdmin/toolbelt/commit/1797b072066b70febbb2ff9f246eba9030f0bd81))
+
 ## [5.27.5](https://github.com/ForestAdmin/toolbelt/compare/v5.27.4...v5.27.5) (2026-11-25)
 
 
