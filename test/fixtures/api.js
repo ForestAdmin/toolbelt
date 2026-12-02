@@ -552,6 +552,13 @@ module.exports = {
       .matchHeader('forest-project-id', String(projectId))
       .reply(200, body),
 
+  getPermissionLabelsError: (environmentId, teamId, status, body, projectId = 2) =>
+    nock('http://localhost:3001')
+      .get(`/api/environments/${environmentId}/permission-labels`)
+      .query({ teamId: String(teamId) })
+      .matchHeader('forest-project-id', String(projectId))
+      .reply(status, body),
+
   createTeamValid: (projectId = 2) =>
     nock('http://localhost:3001')
       .post('/api/teams', {

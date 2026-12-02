@@ -645,6 +645,20 @@ describe('roles-csv displayName columns', () => {
     expectNoOp(diffOf(roles, formatWide(roles, ENV, labels)));
   });
 
+  it('quotes a label holding a comma or a quote and still plans no operation', () => {
+    expect.assertions(3);
+    const quoted = labelsOf([
+      {
+        name: 'orders',
+        displayName: 'Orders, "EU"',
+        actions: [{ name: 'Mark as shipped', displayName: 'Ship, "now"' }],
+      },
+    ]);
+    const csv = formatWide(roles, ENV, quoted);
+    expect(rows(csv)[1]).toMatch(/^Admin,true,"Orders, ""EU""",true,.*,"Ship, ""now""",true,/);
+    expectNoOp(diffOf(roles, csv));
+  });
+
   it('ignores an edited displayName cell', () => {
     expect.assertions(2);
     const csv = formatWide(roles, ENV, labels)

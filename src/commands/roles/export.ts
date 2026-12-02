@@ -12,6 +12,8 @@ import TeamManager from '../../services/team-manager';
 import withCurrentProject from '../../services/with-current-project';
 
 type NamedEntity = { id: number | string; name: string };
+type NamedLabel = { name: string; displayName: string };
+type PermissionLabels = { collections: Array<NamedLabel & { actions: NamedLabel[] }> };
 
 export default class RolesExportCommand extends AbstractAuthenticatedCommand {
   private env: Record<string, string>;
@@ -63,9 +65,8 @@ export default class RolesExportCommand extends AbstractAuthenticatedCommand {
 
   async runAuthenticated() {
     const { flags } = await this.parse(RolesExportCommand);
-    // The CSV owns stdout under --team: every logger line goes to stderr. Without it the
-    // skip warnings keep preceding the CSV on stdout, as before.
-    if (flags.team && !flags.output) this.logger.reserveStdout = true;
+    const csvGoesToStdout = flags.team && !flags.output;
+    if (csvGoesToStdout) this.logger.reserveStdout = true;
     const config = await withCurrentProject({ ...this.env, projectId: flags.projectId });
 
     try {
@@ -86,6 +87,8 @@ export default class RolesExportCommand extends AbstractAuthenticatedCommand {
     const team = teamName
       ? this.resolveTeam(await new TeamManager(config).listForProject(), teamName)
       : undefined;
+    // Before the role fetches: a server that cannot serve the labels fails fast.
+    const labels = team ? await this.fetchLabels(config, environment, team) : undefined;
 
     const roleManager = new RoleManager(config);
     const roleList = await roleManager.listForProject();
@@ -118,16 +121,37 @@ export default class RolesExportCommand extends AbstractAuthenticatedCommand {
       this.logger.warn(`${failures} of ${roleList.length} role(s) could not be exported.`);
     }
 
-    const labels = team
-      ? await new PermissionLabelsManager(config).getForTeam(environment.id, team.id)
-      : undefined;
-    if (labels && labels.collections.length === 0) {
+    this.writeOutput(formatWide(fullRoles, environment.id, labels), output, fullRoles.length);
+  }
+
+  private async fetchLabels(
+    config: { projectId: number | string } & Record<string, unknown>,
+    environment: NamedEntity,
+    team: NamedEntity,
+  ): Promise<PermissionLabels> {
+    let labels;
+    try {
+      labels = await new PermissionLabelsManager(config).getForTeam(environment.id, team.id);
+    } catch (error) {
+      if (error instanceof PermissionLabelsManager.UnexpectedPermissionLabelsError) {
+        this.logger.error(error.message);
+        return this.exit(1);
+      }
+      const { status, response } = error as { status?: number; response?: { text?: string } };
+      if (status === 404 && !RolesExportCommand.apiErrorDetail(response)) {
+        this.logger.error(
+          'This Forest server cannot export team display names: --team needs a newer server.',
+        );
+        return this.exit(1);
+      }
+      throw error;
+    }
+    if (labels.collections.length === 0) {
       this.logger.warn(
         `Team "${team.name}" has no layout on environment "${environment.name}": display name columns hold technical names.`,
       );
     }
-
-    this.writeOutput(formatWide(fullRoles, environment.id, labels), output, fullRoles.length);
+    return labels;
   }
 
   private writeOutput(csv: string, output: string | undefined, count: number): void {
@@ -150,20 +174,23 @@ export default class RolesExportCommand extends AbstractAuthenticatedCommand {
   private surfaceApiError(error: unknown): void {
     // 401/403 keep flowing to the authenticated-command handler.
     const { response, status } = error as { status?: number; response?: { text?: string } };
-    if (response && status !== 401 && status !== 403 && response.text) {
-      let detail;
-      try {
-        detail = JSON.parse(response.text)?.errors?.[0]?.detail;
-      } catch {
-        // Non-JSON error body: fall through and rethrow the original error.
-      }
-      if (detail) {
-        this.logger.error(detail);
-        this.exit(1);
-        return;
-      }
+    const detail = status !== 401 && status !== 403 && RolesExportCommand.apiErrorDetail(response);
+    if (detail) {
+      this.logger.error(detail);
+      this.exit(1);
+      return;
     }
 
     throw error;
+  }
+
+  private static apiErrorDetail(response?: { text?: string }): string | undefined {
+    if (!response?.text) return undefined;
+    try {
+      return JSON.parse(response.text)?.errors?.[0]?.detail;
+    } catch {
+      // Non-JSON error body: no detail to show.
+      return undefined;
+    }
   }
 }

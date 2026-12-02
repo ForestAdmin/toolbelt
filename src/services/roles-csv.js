@@ -263,7 +263,7 @@ function singleLine(label) {
 // An entry the labels do not carry (layout lag, team without a rendering) shows its
 // technical name.
 function displayNameLookup(labels) {
-  const collections = new Map((labels.collections || []).map(c => [c.name, c]));
+  const collections = new Map(labels.collections.map(c => [c.name, c]));
   return (collectionName, actionName) => {
     const collection = collections.get(collectionName);
     if (actionName === undefined) return singleLine(collection?.displayName || collectionName);
@@ -417,8 +417,8 @@ function parseRow(headers, cells, envId, knownCollections) {
   const name = row.role;
   const enabled = parseBool(row.enabled);
 
-  // displayName columns are read-only on export (like hasConditions): skipped before
-  // parseHeader so a colon-named collection can never make them ambiguous.
+  // Read-only on export, like hasConditions: parseHeader would reject displayName as an
+  // unknown permission column.
   const collectionMap = Object.keys(row)
     .filter(h => h !== 'role' && h !== 'enabled' && splitSuffix(h)?.suffix !== DISPLAY_NAME_SUFFIX)
     .reduce((map, h) => applyHeader(map, h, row[h], knownCollections), {});
