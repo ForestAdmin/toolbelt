@@ -10,6 +10,13 @@ export type SemanticLayerDescription = {
   updatedAt: string | null;
 };
 
+export type SemanticLayerCollection = {
+  collection: SemanticLayerDescription;
+  fields: Record<string, SemanticLayerDescription>;
+  actions: Record<string, SemanticLayerDescription>;
+  workflows: Array<{ id: string; name: string; description: SemanticLayerDescription }>;
+};
+
 export default class SemanticLayerManager {
   private readonly authenticator: { getAuthToken(): string };
 
@@ -27,8 +34,17 @@ export default class SemanticLayerManager {
     this.serverUrl = env.FOREST_SERVER_URL;
   }
 
+  async getCollection(collectionName: string): Promise<SemanticLayerCollection> {
+    const response = await this.request(
+      'get',
+      `collections/${encodeURIComponent(collectionName)}`,
+    ).send();
+
+    return response.body;
+  }
+
   async getDescription(elementPath: string): Promise<SemanticLayerDescription> {
-    const response = await this.request('get', elementPath).send();
+    const response = await this.request('get', `descriptions/${elementPath}`).send();
 
     return response.body;
   }
@@ -37,7 +53,7 @@ export default class SemanticLayerManager {
     elementPath: string,
     { baseVersionId, text }: { baseVersionId: number | null; text: string },
   ): Promise<SemanticLayerDescription> {
-    const response = await this.request('put', elementPath).send({
+    const response = await this.request('put', `descriptions/${elementPath}`).send({
       baseVersionId,
       text,
       origin: 'cli',
@@ -46,9 +62,9 @@ export default class SemanticLayerManager {
     return response.body;
   }
 
-  private request(method: 'get' | 'put', elementPath: string) {
+  private request(method: 'get' | 'put', path: string) {
     return agent[method](
-      `${this.serverUrl}/api/environments/${this.environmentId}/semantic-layer/descriptions/${elementPath}`,
+      `${this.serverUrl}/api/environments/${this.environmentId}/semantic-layer/${path}`,
     )
       .set('Authorization', `Bearer ${this.authenticator.getAuthToken()}`)
       .set('forest-project-id', String(this.projectId))
