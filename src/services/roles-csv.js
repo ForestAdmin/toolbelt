@@ -13,7 +13,6 @@ const SMART_ACTION_SUFFIXES = [
 ];
 const SMART_ACTION_WRITE_SUFFIXES = ['trigger', 'approvalRequired', 'userApproval', 'selfApproval'];
 
-// Read-only column carrying the name a team's layout shows, exported with `--team`.
 const DISPLAY_NAME_SUFFIX = 'displayName';
 
 const CRUD_FIELD_MAP = {
@@ -260,8 +259,6 @@ function singleLine(label) {
   return String(label).replace(/\r\n|\r|\n/g, ' ');
 }
 
-// An entry the labels do not carry (layout lag, team without a rendering) shows its
-// technical name.
 function displayNameLookup(labels) {
   const collections = new Map(labels.collections.map(c => [c.name, c]));
   return (collectionName, actionName) => {
@@ -276,8 +273,8 @@ function displayNameLookup(labels) {
  * Format an array of full role objects into a wide CSV string.
  * @param {Array<{ id: string, name: string, permissions: { environments: Array } }>} roles
  * @param {string|number} envId
- * @param {{ collections: Array<{ name: string, displayName: string,
- *   actions: Array<{ name: string, displayName: string }> }> }} [labels] a team's
+ * @param {{ collections: Array<{ name: string, displayName?: string,
+ *   actions?: Array<{ name: string, displayName?: string }> }> }} [labels] a team's
  *   display names: when given, read-only `displayName` columns are added.
  * @returns {string}
  */
@@ -417,8 +414,7 @@ function parseRow(headers, cells, envId, knownCollections) {
   const name = row.role;
   const enabled = parseBool(row.enabled);
 
-  // Read-only on export, like hasConditions: parseHeader would reject displayName as an
-  // unknown permission column.
+  // Read-only on export, like hasConditions: applyTwoPartHeader would reject displayName.
   const collectionMap = Object.keys(row)
     .filter(h => h !== 'role' && h !== 'enabled' && splitSuffix(h)?.suffix !== DISPLAY_NAME_SUFFIX)
     .reduce((map, h) => applyHeader(map, h, row[h], knownCollections), {});

@@ -290,6 +290,34 @@ describe('roles:export', () => {
       expect(written.join('')).toBe('');
     });
 
+    it.each([
+      ['entries without a name', { collections: [{ label: 'Orders' }] }],
+      ['a null entry', { collections: [null] }],
+      ['a non-array actions', { collections: [{ name: 'orders', actions: 'x' }] }],
+      ['a non-string displayName', { collections: [{ name: 'orders', displayName: 3 }] }],
+    ])('should exit 1 before the CSV when the labels carry %s', async (_title, body) => {
+      expect.hasAssertions();
+      const { written, captureStdout } = stdoutRecorder();
+
+      await testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: RolesExportCommand,
+        commandArgs: ['-p', '2', '-e', 'name1', '--team', 'Operations'],
+        api: [
+          () => captureStdout(getEnvironmentListValid()),
+          () => getTeamsValid(),
+          () => getPermissionLabelsValid(3, 7, body),
+        ],
+        std: [
+          { err: '× Unexpected response from the server while reading the team display names.' },
+        ],
+        exitCode: 1,
+      });
+
+      expect(written.join('')).toBe('');
+    });
+
     describe('with --output', () => {
       it('should write the display name columns to the file and keep warnings on stdout', async () => {
         expect.hasAssertions();

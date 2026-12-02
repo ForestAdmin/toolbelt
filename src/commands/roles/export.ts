@@ -12,8 +12,8 @@ import TeamManager from '../../services/team-manager';
 import withCurrentProject from '../../services/with-current-project';
 
 type NamedEntity = { id: number | string; name: string };
-type NamedLabel = { name: string; displayName: string };
-type PermissionLabels = { collections: Array<NamedLabel & { actions: NamedLabel[] }> };
+type NamedLabel = { name: string; displayName?: string };
+type PermissionLabels = { collections: Array<NamedLabel & { actions?: NamedLabel[] }> };
 
 export default class RolesExportCommand extends AbstractAuthenticatedCommand {
   private env: Record<string, string>;
@@ -189,7 +189,6 @@ export default class RolesExportCommand extends AbstractAuthenticatedCommand {
     try {
       return JSON.parse(response.text)?.errors?.[0]?.detail;
     } catch {
-      // Non-JSON error body: no detail to show.
       return undefined;
     }
   }
