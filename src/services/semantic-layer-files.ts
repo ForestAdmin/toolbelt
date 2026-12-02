@@ -227,9 +227,17 @@ export function findLocalChanges(
     .map(({ element }) => element);
 }
 
-export function hasLocalChanges(directory: string, state: PullState | null): boolean {
+export function hasLocalChanges(
+  directory: string,
+  previousState: PullState | null,
+  pulledNames: string[],
+): boolean {
+  const replacedNames = new Set([...pulledNames, ...Object.keys(previousState?.collections ?? {})]);
+
   return readCollectionFiles(directory).some(({ collection, raw }) => {
-    const pulled = state?.collections[collection];
+    if (!replacedNames.has(collection)) return false;
+
+    const pulled = previousState?.collections[collection];
     if (!pulled) return true;
 
     const { file } = parseCollectionFile(collection, raw);
@@ -253,7 +261,7 @@ export function writePull(
     .filter(filePath => existsSync(filePath))
     .forEach(filePath => unlinkSync(filePath));
 
-  const state: PullState = { projectId, collections: {} };
+  const state: PullState = { projectId, collections: Object.create(null) };
   collections.forEach(({ name, layer }) => {
     writeFileSync(
       path.join(directory, `${name}.json`),

@@ -55,7 +55,26 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
       this.exit(1);
     }
 
-    if (!flags.yes && hasLocalChanges(flags.dir, previousState)) {
+    const { manager, productionName, projectId } = await this.connectToProduction(
+      requestedProjectId,
+    );
+    let collections: Array<{ name: string; layer: SemanticLayerCollection }>;
+    try {
+      const coverage = await manager.getCoverage();
+      collections = await mapInBatches(
+        // Collection names become file names: one that is not a plain file name stays out.
+        coverage.collections.filter(({ name }) => isPlainFileName(name)),
+        async ({ name }) => ({ name, layer: await manager.getCollection(name) }),
+      );
+    } catch (error) {
+      this.failOnApiError(
+        error,
+        'A collection was removed from the production environment during the pull: run the command again.',
+      );
+    }
+
+    const pulledNames = collections.map(({ name }) => name);
+    if (!flags.yes && hasLocalChanges(flags.dir, previousState, pulledNames)) {
       if (!interactive) {
         this.logger.error(
           `${flags.dir} holds changes not pushed yet: pass --yes to overwrite them.`,
@@ -77,34 +96,10 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
       }
     }
 
-    const { manager, productionName, projectId } = await this.connectToProduction(
-      requestedProjectId,
-    );
-    let collections: Array<{ name: string; layer: SemanticLayerCollection }>;
-    try {
-      const coverage = await manager.getCoverage();
-      collections = await mapInBatches(
-        // Collection names become file names: one that is not a plain file name stays out.
-        coverage.collections.filter(({ name }) => isPlainFileName(name)),
-        async ({ name }) => ({ name, layer: await manager.getCollection(name) }),
-      );
-    } catch (error) {
-      this.failOnApiError(
-        error,
-        'A collection was removed from the production environment during the pull: run the command again.',
-      );
-    }
-
     writePull(flags.dir, projectId, collections, previousState);
 
     if (flags.json) {
-      this.log(
-        JSON.stringify(
-          { directory: flags.dir, collections: collections.map(({ name }) => name) },
-          null,
-          2,
-        ),
-      );
+      this.log(JSON.stringify({ directory: flags.dir, collections: pulledNames }, null, 2));
       return;
     }
 

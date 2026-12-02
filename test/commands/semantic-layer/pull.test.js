@@ -204,6 +204,7 @@ describe('semantic-layer:pull', () => {
         writePreviousPull(directory, editedOrders);
 
         await runPull(directory, {
+          api: pullApi(),
           std: [
             { err: `× ${directory} holds changes not pushed yet: pass --yes to overwrite them.` },
           ],
@@ -242,6 +243,7 @@ describe('semantic-layer:pull', () => {
             process.stdin.isTTY = true;
             return plan;
           },
+          api: pullApi(),
           prompts: [
             {
               in: [
@@ -268,6 +270,7 @@ describe('semantic-layer:pull', () => {
         writePreviousPull(directory, '{ "collection": ');
 
         return runPull(directory, {
+          api: pullApi(),
           std: [{ err: 'holds changes not pushed yet' }],
           exitCode: 1,
         });
@@ -359,6 +362,7 @@ describe('semantic-layer:pull', () => {
         fs.writeFileSync(path.join(directory, 'orders.json'), editedOrders);
 
         await runPull(directory, {
+          api: pullApi(),
           std: [
             { err: `× ${directory} holds changes not pushed yet: pass --yes to overwrite them.` },
           ],
@@ -474,6 +478,93 @@ describe('semantic-layer:pull', () => {
         });
 
         expect(fs.existsSync(path.join(directory, 'outside.json'))).toBe(true);
+      });
+    });
+  });
+
+  describe('when the folder holds a JSON file that is not a collection of the pull', () => {
+    it('pulls without asking and leaves that file alone', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writePreviousPull(directory, JSON.stringify(ordersFile));
+        fs.writeFileSync(path.join(directory, 'index.json'), '{ "notes": true }');
+
+        await runPull(directory, { api: pullApi(), std: [{ out: '2 collections pulled' }] });
+
+        expect(fs.readFileSync(path.join(directory, 'index.json'), 'utf8')).toBe(
+          '{ "notes": true }',
+        );
+      });
+    });
+  });
+
+  describe('when a file of the pull is written while the collections are read', () => {
+    it('without a terminal and without --yes, overwrites nothing and exits 1', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        const customersPath = path.join(directory, 'customers.json');
+        const localCustomers = JSON.stringify({
+          collection: 'customers',
+          description: 'People who buy',
+          fields: { email: '' },
+          actions: {},
+          workflows: {},
+        });
+
+        await runPull(directory, {
+          api: [
+            () => getEnvironmentListValid(),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .reply(200, {
+                  roles: null,
+                  collections: [{ name: 'orders' }, { name: 'customers' }],
+                }),
+            () =>
+              serverApi().get(`${SEMANTIC_LAYER_PATH}/collections/orders`).reply(200, ordersLayer),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/collections/customers`)
+                .reply(200, () => {
+                  fs.writeFileSync(customersPath, localCustomers);
+                  return customersLayer;
+                }),
+          ],
+          std: [{ err: 'holds changes not pushed yet' }],
+          exitCode: 1,
+        });
+
+        expect(fs.readFileSync(customersPath, 'utf8')).toBe(localCustomers);
+      });
+    });
+  });
+
+  describe('when a collection is named __proto__', () => {
+    it('records it in the pull state', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        await runPull(directory, {
+          api: [
+            () => getEnvironmentListValid(),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .reply(200, { roles: null, collections: [{ name: '__proto__' }] }),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/collections/__proto__`)
+                .reply(200, customersLayer),
+          ],
+          std: [{ out: '1 collections pulled' }],
+        });
+
+        expect(
+          Object.keys(readJson(path.join(directory, '.pull-state.json')).collections),
+        ).toStrictEqual(['__proto__']);
       });
     });
   });
