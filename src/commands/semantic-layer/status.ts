@@ -89,7 +89,10 @@ function compareWithForest(
   findLocalChanges(file, pulled)
     .filter(({ key }) => currentByKey.has(key))
     .forEach(element => {
-      if (!texts.get(element.key).trim() && currentByKey.get(element.key).description.text) {
+      if (
+        !(texts.get(element.key) ?? '').trim() &&
+        currentByKey.get(element.key).description.text
+      ) {
         report.problems.push({
           file: fileName,
           element,

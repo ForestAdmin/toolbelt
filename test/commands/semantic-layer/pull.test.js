@@ -568,4 +568,44 @@ describe('semantic-layer:pull', () => {
       });
     });
   });
+
+  describe('when a pulled entry was deleted from its file', () => {
+    it('without a terminal and without --yes, overwrites nothing and exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writePreviousPull(directory, JSON.stringify({ ...ordersFile, fields: { id: '' } }));
+
+        return runPull(directory, {
+          api: pullApi(),
+          std: [{ err: 'holds changes not pushed yet' }],
+          exitCode: 1,
+        });
+      }));
+  });
+
+  describe('when a hand-written file differs from a pulled collection only by case', () => {
+    it('without a terminal and without --yes, overwrites nothing and exits 1', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        const handWritten = JSON.stringify({ ...ordersFile, collection: 'orders' });
+        fs.writeFileSync(path.join(directory, 'orders.json'), handWritten);
+
+        await runPull(directory, {
+          api: [
+            () => getEnvironmentListValid(),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .reply(200, { roles: null, collections: [{ name: 'Orders' }] }),
+            () =>
+              serverApi().get(`${SEMANTIC_LAYER_PATH}/collections/Orders`).reply(200, ordersLayer),
+          ],
+          std: [{ err: 'holds changes not pushed yet' }],
+          exitCode: 1,
+        });
+
+        expect(fs.readFileSync(path.join(directory, 'orders.json'), 'utf8')).toBe(handWritten);
+      });
+    });
+  });
 });

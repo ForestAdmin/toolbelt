@@ -396,4 +396,21 @@ describe('semantic-layer:status', () => {
         });
       }));
   });
+
+  describe('when a pulled entry Forest describes was deleted from its file', () => {
+    it('lists it as a problem and exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { orders: { ...ordersFile, fields: { id: '' } } });
+
+        return runStatus(directory, {
+          api: statusApi(),
+          std: [
+            {
+              out: 'orders › field status: emptied while Forest has a description. The CLI does not remove descriptions.',
+            },
+          ],
+          exitCode: 1,
+        });
+      }));
+  });
 });

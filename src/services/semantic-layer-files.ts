@@ -62,7 +62,7 @@ function toElement(
     name,
     key: `${type}/${name}`,
     label:
-      type === 'workflow'
+      type === 'workflow' && workflowName
         ? `${collection} › workflow ${workflowName} (${name})`
         : `${collection} › ${type} ${name}`,
   };
@@ -218,13 +218,23 @@ export function isPlainFileName(name: string): boolean {
   return path.basename(name) === name && !name.startsWith('.');
 }
 
+function elementOfKey(collection: string, key: string): Element {
+  if (key === 'collection') return toElement(collection, 'collection', collection);
+
+  const separator = key.indexOf('/');
+
+  return toElement(collection, key.slice(0, separator) as ElementType, key.slice(separator + 1));
+}
+
 export function findLocalChanges(
   file: CollectionFile,
   pulled: PullState['collections'][string],
 ): Element[] {
-  return fileElements(file)
-    .filter(({ element, text }) => text !== (pulled[element.key]?.text ?? ''))
-    .map(({ element }) => element);
+  const local = new Map(fileElements(file).map(entry => [entry.element.key, entry]));
+
+  return [...new Set([...local.keys(), ...Object.keys(pulled)])]
+    .filter(key => (local.get(key)?.text ?? '') !== (pulled[key]?.text ?? ''))
+    .map(key => local.get(key)?.element ?? elementOfKey(file.collection, key));
 }
 
 export function hasLocalChanges(
@@ -232,10 +242,15 @@ export function hasLocalChanges(
   previousState: PullState | null,
   pulledNames: string[],
 ): boolean {
-  const replacedNames = new Set([...pulledNames, ...Object.keys(previousState?.collections ?? {})]);
+  // Lowercased because a case-insensitive filesystem writes "Orders.json" over "orders.json".
+  const replacedNames = new Set(
+    [...pulledNames, ...Object.keys(previousState?.collections ?? {})].map(name =>
+      name.toLowerCase(),
+    ),
+  );
 
   return readCollectionFiles(directory).some(({ collection, raw }) => {
-    if (!replacedNames.has(collection)) return false;
+    if (!replacedNames.has(collection.toLowerCase())) return false;
 
     const pulled = previousState?.collections[collection];
     if (!pulled) return true;
