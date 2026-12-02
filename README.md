@@ -67,6 +67,7 @@ Run `forest help <command>` for the flags of any command.
 | `layout:pull` / `layout:apply` | Pull an environment's layout into `forest-layout.json`, edit it, apply it back |
 | `layout:patch` | Patch the layout directly from a JSON file or stdin |
 | `workflow:apply` | Create or update a workflow from a JSON steps spec |
+| `semantic-layer:get` | Show the descriptions of one collection, its fields, actions and workflows in production |
 | `semantic-layer:patch` | Write the description of one collection, field, action or workflow in production |
 | `schema:update` / `schema:apply` / `schema:diff` | Refresh, apply or compare `.forestadmin-schema.json` |
 
@@ -100,7 +101,7 @@ Run `forest help <command>` for the flags of any command.
 
 ## With a coding agent
 
-The CLI is built to be driven by an AI coding agent as well as by you. `forest skills:init` installs the Forest skills (the Forest plugin for Claude Code and Codex, plain skill files for the others), so your agent knows how to customize the agent code, edit layouts and write workflows with these commands. Listing and `get` commands accept `--format json`, `layout:patch` and `workflow:apply` read their spec from stdin, and `semantic-layer:patch` reads its text from stdin when given `-`.
+The CLI is built to be driven by an AI coding agent as well as by you. `forest skills:init` installs the Forest skills (the Forest plugin for Claude Code and Codex, plain skill files for the others), so your agent knows how to customize the agent code, edit layouts and write workflows with these commands. Listing and `get` commands accept `--format json` (`semantic-layer:get` takes `--json`), `layout:patch` and `workflow:apply` read their spec from stdin, and `semantic-layer:patch` reads its text from stdin when given `-`.
 
 ## Docker
 

@@ -444,7 +444,7 @@ describe('semantic-layer:patch', () => {
               }),
         ],
         std: [
-          { err: '× Project #2 has no production environment: descriptions are written there.' },
+          { err: '× Project #2 has no production environment: the semantic layer lives there.' },
         ],
         exitCode: 1,
       }));
@@ -524,13 +524,15 @@ describe('semantic-layer:patch', () => {
   });
 
   describe('when the workflow is not given by its UUID', () => {
-    it('points to layout:pull without calling the API and exits 1', () =>
+    it('points to semantic-layer:get without calling the API and exits 1', () =>
       testCli({
         env: testEnvWithoutSecret,
         token: 'any',
         commandClass: SemanticLayerPatchCommand,
         commandArgs: ['-p', '2', '--workflow', '42', 'Text'],
-        std: [{ err: '× The workflow must be given by its UUID, as listed by layout:pull.' }],
+        std: [
+          { err: '× The workflow must be given by its UUID, as listed by semantic-layer:get.' },
+        ],
         exitCode: 1,
       }));
   });

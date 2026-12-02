@@ -1,13 +1,8 @@
 import type { SemanticLayerDescription } from '../../services/semantic-layer-manager';
-import type { Config } from '@oclif/core';
 
 import { Args, Flags } from '@oclif/core';
 
-import AbstractAuthenticatedCommand from '../../abstract-authenticated-command';
-import EnvironmentManager from '../../services/environment-manager';
-import { extractDetail } from '../../services/layout/errors';
-import SemanticLayerManager from '../../services/semantic-layer-manager';
-import withCurrentProject from '../../services/with-current-project';
+import AbstractSemanticLayerCommand from '../../abstract-semantic-layer-command';
 import readStdin from '../../utils/read-stdin';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -21,14 +16,6 @@ type SemanticLayerElement = {
   path: string;
   label: string;
 };
-
-function describeApiError(status: number, response?: { body?: unknown; text?: string }): string {
-  // A non-JSON error page (from a gateway) leaves `body` empty and only fills `text`.
-  const hasJsonBody = response?.body && Object.keys(response.body).length > 0;
-  const detail = extractDetail(hasJsonBody ? response.body : response?.text).replace(/\.$/, '');
-
-  return `${detail} (HTTP ${status})`;
-}
 
 function toElement({ collection, field, action, workflow }: ElementFlags): SemanticLayerElement {
   if (workflow) {
@@ -72,9 +59,7 @@ function toElement({ collection, field, action, workflow }: ElementFlags): Seman
   };
 }
 
-export default class SemanticLayerPatchCommand extends AbstractAuthenticatedCommand {
-  private readonly env: Record<string, unknown>;
-
+export default class SemanticLayerPatchCommand extends AbstractSemanticLayerCommand {
   static override description =
     'Write the description of one collection, field, action or workflow in the production environment.';
 
@@ -104,7 +89,7 @@ export default class SemanticLayerPatchCommand extends AbstractAuthenticatedComm
       exclusive: ['field'],
     }),
     workflow: Flags.string({
-      description: 'Workflow UUID, as listed by layout:pull.',
+      description: 'Workflow UUID, as listed by semantic-layer:get.',
       exactlyOne: ['collection', 'workflow'],
     }),
     projectId: Flags.integer({
@@ -116,26 +101,19 @@ export default class SemanticLayerPatchCommand extends AbstractAuthenticatedComm
     }),
   };
 
-  constructor(argv: string[], config: Config, plan?) {
-    super(argv, config, plan);
-    const { assertPresent, env } = this.context;
-    assertPresent({ env });
-    this.env = env;
-  }
-
   protected async runAuthenticated(): Promise<void> {
     const { args, flags } = await this.parse(SemanticLayerPatchCommand);
 
     const names = [flags.collection, flags.field, flags.action, flags.workflow];
     // An empty name is read as an absent flag, and `new URL` resolves "." and ".." as path
     // segments: all three would target the parent element.
-    if (names.some(name => name === '' || name === '.' || name === '..')) {
+    if (names.some(name => ['', '.', '..'].includes(name))) {
       this.logger.error('An element name cannot be empty, "." or "..".');
       this.exit(1);
     }
 
     if (flags.workflow !== undefined && !UUID.test(flags.workflow)) {
-      this.logger.error('The workflow must be given by its UUID, as listed by layout:pull.');
+      this.logger.error('The workflow must be given by its UUID, as listed by semantic-layer:get.');
       this.exit(1);
     }
 
@@ -152,28 +130,7 @@ export default class SemanticLayerPatchCommand extends AbstractAuthenticatedComm
       this.exit(1);
     }
 
-    const config = await withCurrentProject({ ...this.env, projectId: flags.projectId });
-    let environments: Array<{ id: number; name: string; type: string }>;
-    try {
-      environments = await new EnvironmentManager(config).listEnvironments();
-    } catch (error) {
-      // A non-member gets 403 here: the authenticated-command handler names that case.
-      if ((error as { status?: number }).status === 403) throw error;
-      this.failOnApiError(
-        error,
-        `Project #${config.projectId} not found, or you are not a member of it.`,
-      );
-    }
-
-    const production = environments.find(environment => environment.type === 'production');
-    if (!production) {
-      this.logger.error(
-        `Project #${config.projectId} has no production environment: descriptions are written there.`,
-      );
-      this.exit(1);
-    }
-
-    const manager = new SemanticLayerManager(Number(config.projectId), Number(production.id));
+    const { manager, productionName } = await this.connectToProduction(flags.projectId);
     let before: SemanticLayerDescription;
     let after: SemanticLayerDescription;
     try {
@@ -204,7 +161,7 @@ export default class SemanticLayerPatchCommand extends AbstractAuthenticatedComm
       return;
     }
 
-    this.logger.success(`${element.label} described in ${this.chalk.bold(production.name)}.`);
+    this.logger.success(`${element.label} described in ${this.chalk.bold(productionName)}.`);
     this.log(`Before: ${before.text ?? '(none)'}`);
     this.log(`After:  ${after.text}`);
   }
@@ -220,29 +177,5 @@ export default class SemanticLayerPatchCommand extends AbstractAuthenticatedComm
     }
 
     return readStdin('Pipe the description text via stdin, or pass it as the last argument.');
-  }
-
-  private failOnApiError(error: unknown, notFoundMessage: string): never {
-    const { status, response } = error as {
-      status?: number;
-      response?: { body?: unknown; text?: string };
-    };
-    // 401 keeps flowing to the authenticated-command handler, which asks to log in again.
-    if (!status || status === 401) throw error;
-
-    if (status === 404) {
-      this.logger.error(notFoundMessage);
-    } else if (status === 409) {
-      this.logger.error(
-        `${describeApiError(
-          status,
-          response,
-        )}. Run the command again to write over the new version.`,
-      );
-    } else {
-      this.logger.error(describeApiError(status, response));
-    }
-
-    return this.exit(1);
   }
 }
