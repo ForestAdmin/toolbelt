@@ -28,7 +28,7 @@ export default abstract class AbstractSemanticLayerCommand extends AbstractAuthe
     projectId: number | undefined,
   ): Promise<{ manager: SemanticLayerManager; productionName: string }> {
     const config = await withCurrentProject({ ...this.env, projectId });
-    let environments: Array<{ id: number; name: string; type: string }>;
+    let environments: Array<{ id: string; name: string; type: string }>;
     try {
       environments = await new EnvironmentManager(config).listEnvironments();
     } catch (error) {
@@ -43,7 +43,7 @@ export default abstract class AbstractSemanticLayerCommand extends AbstractAuthe
     const production = environments.find(environment => environment.type === 'production');
     if (!production) {
       this.logger.error(
-        `Project #${config.projectId} has no production environment: descriptions are written there.`,
+        `Project #${config.projectId} has no production environment: the semantic layer lives there.`,
       );
       this.exit(1);
     }
@@ -62,17 +62,13 @@ export default abstract class AbstractSemanticLayerCommand extends AbstractAuthe
     // 401 keeps flowing to the authenticated-command handler, which asks to log in again.
     if (!status || status === 401) throw error;
 
+    const detail = describeApiError(status, response);
     if (status === 404) {
       this.logger.error(notFoundMessage);
     } else if (status === 409) {
-      this.logger.error(
-        `${describeApiError(
-          status,
-          response,
-        )}. Run the command again to write over the new version.`,
-      );
+      this.logger.error(`${detail}. Run the command again to write over the new version.`);
     } else {
-      this.logger.error(describeApiError(status, response));
+      this.logger.error(detail);
     }
 
     return this.exit(1);

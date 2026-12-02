@@ -107,7 +107,7 @@ export default class SemanticLayerPatchCommand extends AbstractSemanticLayerComm
     const names = [flags.collection, flags.field, flags.action, flags.workflow];
     // An empty name is read as an absent flag, and `new URL` resolves "." and ".." as path
     // segments: all three would target the parent element.
-    if (names.some(name => name === '' || name === '.' || name === '..')) {
+    if (names.some(name => ['', '.', '..'].includes(name))) {
       this.logger.error('An element name cannot be empty, "." or "..".');
       this.exit(1);
     }

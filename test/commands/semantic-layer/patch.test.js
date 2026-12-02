@@ -444,7 +444,7 @@ describe('semantic-layer:patch', () => {
               }),
         ],
         std: [
-          { err: '× Project #2 has no production environment: descriptions are written there.' },
+          { err: '× Project #2 has no production environment: the semantic layer lives there.' },
         ],
         exitCode: 1,
       }));
