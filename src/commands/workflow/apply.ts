@@ -22,22 +22,11 @@ import {
   planShellUpdate,
 } from '../../services/layout/workflow-apply';
 import { WorkflowSpecError, compileWorkflowToBpmn } from '../../services/layout/workflow-bpmn';
-
-function readStdin(): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let data = '';
-    process.stdin.setEncoding('utf8');
-    process.stdin.on('data', chunk => {
-      data += chunk;
-    });
-    process.stdin.on('end', () => resolve(data));
-    process.stdin.on('error', reject);
-  });
-}
+import readStdin from '../../utils/read-stdin';
 
 /** Read the spec: from the file when given, else from the (non-TTY) stdin pipe. */
 async function readInput(filePath: string | undefined): Promise<string> {
-  if (!filePath) return readStdin();
+  if (!filePath) return readStdin('Pass a spec file argument, or pipe the spec via stdin.');
 
   try {
     return await readFile(filePath, 'utf8');
