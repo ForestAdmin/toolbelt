@@ -56,6 +56,15 @@ jobs:
           key: ${{ runner.os }}-node_modules-${{ hashFiles('**/yarn.lock', 'patches/**') }}
       - name: Build
         run: yarn build
+      - name: Install the packed CLI the way users do
+        run: |
+          npm pack
+          SMOKE_DIR="$RUNNER_TEMP/install-smoke"
+          mkdir -p "$SMOKE_DIR"
+          cd "$SMOKE_DIR"
+          npm init -y
+          npm install "$GITHUB_WORKSPACE"/forest-cli-*.tgz
+          npx --no-install forest --version
 
   test:
     name: Test
