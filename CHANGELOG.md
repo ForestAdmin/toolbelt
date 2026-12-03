@@ -1,3 +1,10 @@
+# [5.30.0](https://github.com/ForestAdmin/toolbelt/compare/v5.29.1...v5.30.0) (2026-12-03)
+
+
+### Features
+
+* **semantic-layer:** add the semantic-layer:pull and semantic-layer:status commands ([#873](https://github.com/ForestAdmin/toolbelt/issues/873)) ([0b10830](https://github.com/ForestAdmin/toolbelt/commit/0b108306cca265d80cb5de932e003e869a4bacec))
+
 ## [5.29.1](https://github.com/ForestAdmin/toolbelt/compare/v5.29.0...v5.29.1) (2026-12-03)
 
 
