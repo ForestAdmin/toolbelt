@@ -278,6 +278,10 @@ export function hasLocalChanges(
   });
 }
 
+export function writePullState(directory: string, state: PullState): void {
+  writeFileSync(path.join(directory, PULL_STATE_FILE), `${JSON.stringify(state, null, 2)}\n`);
+}
+
 export function writePull(
   directory: string,
   projectId: number,
@@ -307,5 +311,5 @@ export function writePull(
     );
   });
 
-  writeFileSync(path.join(directory, PULL_STATE_FILE), `${JSON.stringify(state, null, 2)}\n`);
+  writePullState(directory, state);
 }

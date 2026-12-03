@@ -1,0 +1,597 @@
+const fs = require('fs');
+const nock = require('nock');
+const os = require('os');
+const path = require('path');
+
+const testCli = require('../test-cli-helper/test-cli');
+const SemanticLayerPushCommand = require('../../../src/commands/semantic-layer/push').default;
+const { getEnvironmentListValid } = require('../../fixtures/api');
+const { testEnvWithoutSecret } = require('../../fixtures/env');
+
+const PRODUCTION_ID = 4;
+const COLLECTIONS_PATH = `/api/environments/${PRODUCTION_ID}/semantic-layer/collections`;
+const BATCH_PATH = `/api/environments/${PRODUCTION_ID}/semantic-layer/descriptions/batch`;
+
+const WORKFLOW_ID = '0b7f1e8e-5d1c-4a5e-9a39-3f2f1f0c2a11';
+
+const ada = { id: 7, firstName: 'Ada', lastName: 'Editor', isServiceAccount: false };
+const bob = { id: 8, firstName: 'Bob', lastName: 'Other', isServiceAccount: false };
+
+const described = (text, versionId, author = ada, updatedAt = '2026-11-30T10:00:00.000Z') => ({
+  hasVersion: true,
+  text,
+  versionId,
+  origin: 'cli',
+  author,
+  updatedAt,
+});
+
+const neverDescribed = {
+  hasVersion: false,
+  text: null,
+  versionId: null,
+  origin: null,
+  author: null,
+  updatedAt: null,
+};
+
+const ordersLayer = {
+  collection: described('Customer orders', 10),
+  fields: { id: neverDescribed, status: described('Order state', 11) },
+  actions: { 'Release transfer': neverDescribed },
+  workflows: [{ id: WORKFLOW_ID, name: 'KYC review', description: neverDescribed }],
+};
+
+const ordersFile = {
+  collection: 'orders',
+  description: 'Customer orders',
+  fields: { id: '', status: 'Order state' },
+  actions: { 'Release transfer': '' },
+  workflows: { [WORKFLOW_ID]: { name: 'KYC review', description: '' } },
+};
+
+const editedOrdersFile = {
+  ...ordersFile,
+  fields: { id: 'Order id', status: 'Shipping state' },
+  workflows: { [WORKFLOW_ID]: { name: 'KYC review', description: 'Checks the customer' } },
+};
+
+const pullState = {
+  projectId: 2,
+  collections: {
+    orders: {
+      collection: { versionId: 10, text: 'Customer orders' },
+      'field/id': { versionId: null, text: '' },
+      'field/status': { versionId: 11, text: 'Order state' },
+      'action/Release transfer': { versionId: null, text: '' },
+      [`workflow/${WORKFLOW_ID}`]: { versionId: null, text: '' },
+    },
+  },
+};
+
+const idElement = { type: 'field', collectionName: 'orders', elementName: 'id' };
+const statusElement = { type: 'field', collectionName: 'orders', elementName: 'status' };
+const workflowElement = { type: 'workflow', collectionName: null, elementName: WORKFLOW_ID };
+
+const idWrite = { element: idElement, baseVersionId: null, text: 'Order id' };
+const statusWrite = { element: statusElement, baseVersionId: 11, text: 'Shipping state' };
+const workflowWrite = {
+  element: workflowElement,
+  baseVersionId: null,
+  text: 'Checks the customer',
+};
+
+const savedAs = (write, versionId) => ({
+  element: write.element,
+  ...described(write.text, versionId),
+});
+
+const serverApi = () => nock('http://localhost:3001');
+
+const statusApi = (orders = ordersLayer) => [
+  () => getEnvironmentListValid(),
+  () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, orders),
+];
+
+const batchApi = (writes, reply) => () =>
+  serverApi()
+    .post(BATCH_PATH, { origin: 'cli', writes })
+    .matchHeader('forest-project-id', '2')
+    .reply(...reply);
+
+const bobChangedStatus = {
+  ...ordersLayer,
+  fields: {
+    ...ordersLayer.fields,
+    status: described('Delivery state', 12, bob, '2026-12-01T09:30:00.000Z'),
+  },
+};
+
+const inTemporaryDirectory = async run => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'semantic-layer-push-'));
+  try {
+    return await run(directory);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+};
+
+const writeFiles = (directory, orders = editedOrdersFile, state = pullState) => {
+  fs.writeFileSync(path.join(directory, 'orders.json'), JSON.stringify(orders, null, 2));
+  fs.writeFileSync(path.join(directory, '.pull-state.json'), JSON.stringify(state));
+};
+
+const readState = directory =>
+  JSON.parse(fs.readFileSync(path.join(directory, '.pull-state.json'), 'utf8'));
+
+const inTerminal = plan => {
+  // Runs once the helper has swapped in its mocked stdin, which is dropped after the test.
+  process.stdin.isTTY = true;
+  return plan;
+};
+
+const confirmPrompt = (message, confirm) => ({
+  in: [{ message, name: 'confirm', type: 'confirm', default: false }],
+  out: { confirm },
+});
+
+const runPush = (directory, { args = [], ...options }) =>
+  testCli({
+    env: testEnvWithoutSecret,
+    token: 'any',
+    commandClass: SemanticLayerPushCommand,
+    commandArgs: ['--dir', directory, ...args],
+    ...options,
+  });
+
+describe('semantic-layer:push', () => {
+  describe('when the user confirms the push of every local change', () => {
+    it('writes them in one batch with origin cli and the pulled versions, then records the new versions', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writeFiles(directory);
+        const writes = [idWrite, statusWrite, workflowWrite];
+
+        await runPush(directory, {
+          additionnalStep: inTerminal,
+          api: [
+            ...statusApi(),
+            batchApi(writes, [
+              200,
+              {
+                batchId: 'batch-1',
+                descriptions: [
+                  savedAs(idWrite, 20),
+                  savedAs(statusWrite, 21),
+                  savedAs(workflowWrite, 22),
+                ],
+              },
+            ]),
+          ],
+          prompts: [confirmPrompt('Push 3 descriptions?', true)],
+          std: [
+            { out: 'orders › field status' },
+            { out: '- Order state' },
+            { out: '+ Shipping state' },
+            { out: '3 descriptions pushed to' },
+          ],
+        });
+
+        expect(readState(directory).collections.orders).toStrictEqual({
+          ...pullState.collections.orders,
+          'field/id': { versionId: 20, text: 'Order id' },
+          'field/status': { versionId: 21, text: 'Shipping state' },
+          [`workflow/${WORKFLOW_ID}`]: { versionId: 22, text: 'Checks the customer' },
+        });
+      });
+    });
+
+    it('skips the question with --yes, without a terminal', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+        const writes = [idWrite, statusWrite, workflowWrite];
+
+        return runPush(directory, {
+          args: ['--yes'],
+          api: [
+            ...statusApi(),
+            batchApi(writes, [
+              200,
+              {
+                batchId: 'batch-1',
+                descriptions: [
+                  savedAs(idWrite, 20),
+                  savedAs(statusWrite, 21),
+                  savedAs(workflowWrite, 22),
+                ],
+              },
+            ]),
+          ],
+          std: [{ out: '3 descriptions pushed to' }],
+        });
+      }));
+
+    it('prints the pushed elements as JSON with --json', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { ...ordersFile, fields: { id: 'Order id', status: 'Order state' } });
+
+        return runPush(directory, {
+          args: ['--yes', '--json'],
+          api: [
+            ...statusApi(),
+            batchApi(
+              [idWrite],
+              [200, { batchId: 'batch-1', descriptions: [savedAs(idWrite, 20)] }],
+            ),
+          ],
+          std: [
+            {
+              out: {
+                dryRun: false,
+                batchIds: ['batch-1'],
+                changes: [
+                  {
+                    collection: 'orders',
+                    type: 'field',
+                    name: 'id',
+                    before: null,
+                    after: 'Order id',
+                  },
+                ],
+                conflicts: [],
+                pushed: [{ collection: 'orders', type: 'field', name: 'id' }],
+                skipped: [],
+              },
+            },
+          ],
+        });
+      }));
+  });
+
+  describe('when the user declines the push', () => {
+    it('writes nothing and leaves the pull state as it was', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writeFiles(directory);
+
+        await runPush(directory, {
+          additionnalStep: inTerminal,
+          api: statusApi(),
+          prompts: [confirmPrompt('Push 3 descriptions?', false)],
+          std: [{ out: 'Aborted: nothing was pushed.' }],
+        });
+
+        expect(readState(directory)).toStrictEqual(pullState);
+      });
+    });
+  });
+
+  describe('when nothing changed locally', () => {
+    it('sends nothing and says so', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, ordersFile);
+
+        return runPush(directory, {
+          api: statusApi(),
+          std: [{ out: 'No local change to push.' }],
+        });
+      }));
+  });
+
+  describe('when there is no terminal and no --yes', () => {
+    it('writes nothing and exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runPush(directory, {
+          api: statusApi(),
+          std: [{ err: 'Without a terminal, the CLI cannot ask to confirm: pass --yes.' }],
+          exitCode: 1,
+        });
+      }));
+  });
+
+  describe('when an element changed in Forest after the pull', () => {
+    it('in a terminal, pushes everything else and lists the conflict as skipped when the user declines the overwrite', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writeFiles(directory);
+
+        await runPush(directory, {
+          additionnalStep: inTerminal,
+          api: [
+            ...statusApi(bobChangedStatus),
+            batchApi(
+              [idWrite, workflowWrite],
+              [
+                200,
+                {
+                  batchId: 'batch-1',
+                  descriptions: [savedAs(idWrite, 20), savedAs(workflowWrite, 22)],
+                },
+              ],
+            ),
+          ],
+          prompts: [
+            confirmPrompt('Push 3 descriptions?', true),
+            confirmPrompt('Overwrite them?', false),
+          ],
+          std: [
+            { out: 'orders › field status, by Bob Other on 2026-12-01 09:30 UTC' },
+            { out: '2 descriptions pushed to' },
+            { out: 'Skipped, changed in Forest since your pull:' },
+          ],
+        });
+
+        expect(readState(directory).collections.orders['field/status']).toStrictEqual({
+          versionId: 11,
+          text: 'Order state',
+        });
+      });
+    });
+
+    it('in a terminal, overwrites the conflict when the user agrees', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runPush(directory, {
+          additionnalStep: inTerminal,
+          api: [
+            ...statusApi(bobChangedStatus),
+            batchApi(
+              [idWrite, { ...statusWrite, overwrite: true }, workflowWrite],
+              [
+                200,
+                {
+                  batchId: 'batch-1',
+                  descriptions: [
+                    savedAs(idWrite, 20),
+                    savedAs(statusWrite, 23),
+                    savedAs(workflowWrite, 22),
+                  ],
+                },
+              ],
+            ),
+          ],
+          prompts: [
+            confirmPrompt('Push 3 descriptions?', true),
+            confirmPrompt('Overwrite them?', true),
+          ],
+          std: [{ out: '3 descriptions pushed to' }],
+        });
+      }));
+
+    it('without a terminal and with --yes, writes nothing and exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runPush(directory, {
+          args: ['--yes'],
+          api: statusApi(bobChangedStatus),
+          std: [
+            { out: 'orders › field status, by Bob Other on 2026-12-01 09:30 UTC' },
+            { err: 'Nothing was pushed: 1 description changed in Forest since your pull.' },
+          ],
+          exitCode: 1,
+        });
+      }));
+
+    it('is not a conflict when Forest already holds the local text', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { ...ordersFile, fields: { id: '', status: 'Delivery state' } });
+        const write = { ...statusWrite, text: 'Delivery state' };
+
+        return runPush(directory, {
+          args: ['--yes'],
+          api: [
+            ...statusApi(bobChangedStatus),
+            batchApi([write], [200, { batchId: null, descriptions: [savedAs(write, 12)] }]),
+          ],
+          std: [{ out: '1 descriptions pushed to' }],
+        });
+      }));
+  });
+
+  describe('with --dry-run', () => {
+    it('shows the diff, writes nothing and exits 0', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writeFiles(directory);
+
+        await runPush(directory, {
+          args: ['--dry-run'],
+          api: statusApi(),
+          std: [
+            { out: 'orders › field id' },
+            { out: '+ Order id' },
+            { out: 'Dry run: 3 descriptions would be pushed, nothing was written.' },
+          ],
+        });
+
+        expect(readState(directory)).toStrictEqual(pullState);
+      });
+    });
+
+    it('asks nothing in a terminal and exits 1 on a conflict', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runPush(directory, {
+          args: ['--dry-run'],
+          additionnalStep: inTerminal,
+          api: statusApi(bobChangedStatus),
+          std: [
+            { out: 'orders › field status, by Bob Other on 2026-12-01 09:30 UTC' },
+            { err: 'Nothing was pushed: 1 description changed in Forest since your pull.' },
+          ],
+          exitCode: 1,
+        });
+      }));
+  });
+
+  describe('when status reports a problem', () => {
+    it('writes nothing and exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { ...editedOrdersFile, actions: { 'Relase transfer': 'Sends it' } });
+
+        return runPush(directory, {
+          args: ['--yes'],
+          api: statusApi(),
+          std: [
+            {
+              out: 'orders › action Relase transfer: unknown action. Did you mean "Release transfer"?',
+            },
+            { err: 'Nothing was pushed: fix the problems above first.' },
+          ],
+          exitCode: 1,
+        });
+      }));
+  });
+
+  describe('when there is no pull in the folder', () => {
+    it('writes nothing and exits 1', () =>
+      inTemporaryDirectory(directory =>
+        runPush(directory, {
+          std: [{ err: `No pull found in ${directory}: run semantic-layer:pull first.` }],
+          exitCode: 1,
+        }),
+      ));
+  });
+
+  describe('when the server refuses the batch', () => {
+    it('exits 1 for a user below Editor', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writeFiles(directory);
+
+        await runPush(directory, {
+          args: ['--yes'],
+          api: [
+            ...statusApi(),
+            batchApi(
+              [idWrite, statusWrite, workflowWrite],
+              [403, { errors: [{ detail: 'Forbidden' }] }],
+            ),
+          ],
+          std: [{ err: 'Forbidden (HTTP 403)' }],
+          exitCode: 1,
+        });
+
+        expect(readState(directory)).toStrictEqual(pullState);
+      });
+    });
+
+    it('lists the elements changed in Forest during the push and exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runPush(directory, {
+          args: ['--yes'],
+          api: [
+            ...statusApi(),
+            batchApi(
+              [idWrite, statusWrite, workflowWrite],
+              [
+                409,
+                {
+                  errors: [
+                    {
+                      detail:
+                        'Some descriptions changed since the versions this batch was based on',
+                      meta: {
+                        conflicts: [
+                          {
+                            element: statusElement,
+                            text: 'Delivery state',
+                            author: { id: 8, firstName: 'Bob', lastName: 'Other' },
+                            updatedAt: '2026-12-01T09:30:00.000Z',
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              ],
+            ),
+          ],
+          std: [
+            {
+              err: 'Nothing was pushed: changed in Forest during the push, run the command again.',
+            },
+            { err: 'orders › field status, by Bob Other on 2026-12-01 09:30 UTC' },
+          ],
+          exitCode: 1,
+        });
+      }));
+  });
+
+  describe('when there are more than 1000 local changes', () => {
+    it('sends them in batches of 1000', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        const names = Array.from({ length: 1001 }, (_, index) => `field${index}`);
+        const layer = {
+          collection: neverDescribed,
+          fields: Object.fromEntries(names.map(name => [name, neverDescribed])),
+          actions: {},
+          workflows: [],
+        };
+        writeFiles(
+          directory,
+          {
+            collection: 'orders',
+            description: '',
+            fields: Object.fromEntries(names.map(name => [name, `About ${name}`])),
+            actions: {},
+            workflows: {},
+          },
+          {
+            projectId: 2,
+            collections: {
+              orders: {
+                collection: { versionId: null, text: '' },
+                ...Object.fromEntries(
+                  names.map(name => [`field/${name}`, { versionId: null, text: '' }]),
+                ),
+              },
+            },
+          },
+        );
+        const writes = names.map(name => ({
+          element: { type: 'field', collectionName: 'orders', elementName: name },
+          baseVersionId: null,
+          text: `About ${name}`,
+        }));
+        const reply = chunk => [
+          200,
+          {
+            batchId: 'batch',
+            descriptions: chunk.map((write, index) => savedAs(write, index + 1)),
+          },
+        ];
+
+        await runPush(directory, {
+          args: ['--yes'],
+          api: [
+            () => getEnvironmentListValid(),
+            () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, layer),
+            batchApi(writes.slice(0, 1000), reply(writes.slice(0, 1000))),
+            batchApi(writes.slice(1000), reply(writes.slice(1000))),
+          ],
+          std: [{ out: '1001 descriptions pushed to' }],
+        });
+
+        expect(readState(directory).collections.orders['field/field1000']).toStrictEqual({
+          versionId: 1,
+          text: 'About field1000',
+        });
+      });
+    });
+  });
+});
