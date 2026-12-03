@@ -183,6 +183,36 @@ describe('semantic-layer:pull', () => {
         expect(fs.existsSync(path.join(directory, 'cards.json'))).toBe(false);
       });
     });
+
+    it('without --yes, keeps an edited file of it and exits 1', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        const editedCards = JSON.stringify({
+          collection: 'cards',
+          description: 'Edited locally',
+          fields: {},
+          actions: {},
+          workflows: {},
+        });
+        fs.writeFileSync(path.join(directory, 'cards.json'), editedCards);
+        fs.writeFileSync(
+          path.join(directory, '.pull-state.json'),
+          JSON.stringify({
+            projectId: 2,
+            collections: { cards: { collection: { versionId: null, text: '' } } },
+          }),
+        );
+
+        await runPull(directory, {
+          api: pullApi(),
+          std: [{ err: 'holds changes not pushed yet' }],
+          exitCode: 1,
+        });
+
+        expect(fs.readFileSync(path.join(directory, 'cards.json'), 'utf8')).toBe(editedCards);
+      });
+    });
   });
 
   describe('when --json is given', () => {
@@ -191,7 +221,7 @@ describe('semantic-layer:pull', () => {
         runPull(directory, {
           commandArgs: ['-p', '2', '--dir', directory, '--json'],
           api: pullApi(),
-          std: [{ out: { directory, collections: ['orders', 'customers'] } }],
+          std: [{ out: { directory, collections: ['orders', 'customers'], skipped: [] } }],
         }),
       ));
   });
@@ -310,10 +340,115 @@ describe('semantic-layer:pull', () => {
                 .get(`${SEMANTIC_LAYER_PATH}/coverage`)
                 .reply(200, { roles: null, collections: [{ name: '../outside' }, { name: '..' }] }),
           ],
-          std: [{ out: '0 collections pulled' }],
+          std: [
+            { out: '0 collections pulled' },
+            { out: 'Not pulled, as their names cannot be file names: ../outside, ...' },
+          ],
         });
 
         expect(fs.existsSync(path.join(directory, '..', 'outside.json'))).toBe(false);
+      });
+    });
+  });
+
+  describe('when a file the pull writes is a symbolic link', () => {
+    it('writes nothing through it and exits 1', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        const target = path.join(directory, 'target.txt');
+        fs.writeFileSync(target, 'untouched');
+        fs.symlinkSync(target, path.join(directory, '.pull-state.json'));
+
+        await runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--yes'],
+          api: pullApi(),
+          std: [{ err: 'The pull writes regular files only.' }],
+          exitCode: 1,
+        });
+
+        expect(fs.readFileSync(target, 'utf8')).toBe('untouched');
+      });
+    });
+  });
+
+  describe('when .pull-state.json is not valid JSON', () => {
+    it('with --yes, writes the pull again', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        fs.writeFileSync(path.join(directory, '.pull-state.json'), '<<<<<<< HEAD');
+
+        await runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--yes'],
+          api: pullApi(),
+          std: [{ out: '2 collections pulled' }],
+        });
+
+        expect(readJson(path.join(directory, '.pull-state.json')).projectId).toBe(2);
+      });
+    });
+
+    it('without --yes, keeps the existing files and exits 1', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        fs.writeFileSync(path.join(directory, 'orders.json'), editedOrders);
+        fs.writeFileSync(path.join(directory, '.pull-state.json'), '<<<<<<< HEAD');
+
+        await runPull(directory, {
+          api: pullApi(),
+          std: [{ err: 'holds changes not pushed yet' }],
+          exitCode: 1,
+        });
+
+        expect(fs.readFileSync(path.join(directory, 'orders.json'), 'utf8')).toBe(editedOrders);
+      });
+    });
+  });
+
+  describe('when the filesystem lists a pulled name in another Unicode form', () => {
+    it('still sees the local changes of that file', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        const composed = 'commandés'.normalize('NFC');
+        const decomposed = composed.normalize('NFD');
+        const editedFile = JSON.stringify({
+          collection: decomposed,
+          description: 'Edited locally',
+          fields: {},
+          actions: {},
+          workflows: {},
+        });
+        fs.writeFileSync(path.join(directory, `${decomposed}.json`), editedFile);
+        fs.writeFileSync(
+          path.join(directory, '.pull-state.json'),
+          JSON.stringify({
+            projectId: 2,
+            collections: { [composed]: { collection: { versionId: null, text: '' } } },
+          }),
+        );
+
+        await runPull(directory, {
+          api: [
+            () => getEnvironmentListValid(),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .reply(200, { roles: null, collections: [{ name: composed }] }),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/collections/${encodeURIComponent(composed)}`)
+                .reply(200, customersLayer),
+          ],
+          std: [{ err: 'holds changes not pushed yet' }],
+          exitCode: 1,
+        });
+
+        expect(fs.readFileSync(path.join(directory, `${decomposed}.json`), 'utf8')).toBe(
+          editedFile,
+        );
       });
     });
   });

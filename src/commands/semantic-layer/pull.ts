@@ -6,6 +6,7 @@ import { Flags } from '@oclif/core';
 import AbstractSemanticLayerCommand from '../../abstract-semantic-layer-command';
 import {
   DEFAULT_DIRECTORY,
+  findLinkedFiles,
   hasLocalChanges,
   isPlainFileName,
   readPullState,
@@ -47,7 +48,13 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
   protected async runAuthenticated(): Promise<void> {
     const { flags } = await this.parse(SemanticLayerPullCommand);
     const interactive = Boolean(process.stdin.isTTY);
-    const previousState = readPullState(flags.dir);
+    let previousState: ReturnType<typeof readPullState>;
+    try {
+      previousState = readPullState(flags.dir);
+    } catch {
+      // Without a baseline every existing file counts as a local change, so nothing is lost.
+      previousState = null;
+    }
     const requestedProjectId = flags.projectId ?? previousState?.projectId;
 
     if (!interactive && requestedProjectId === undefined) {
@@ -59,10 +66,14 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
       requestedProjectId,
     );
     let collections: Array<{ name: string; layer: SemanticLayerCollection }>;
+    let skippedNames: string[];
     try {
       const coverage = await manager.getCoverage();
+      // Collection names become file names: one that is not a plain file name stays out.
+      skippedNames = coverage.collections
+        .map(({ name }) => name)
+        .filter(name => !isPlainFileName(name));
       collections = await mapInBatches(
-        // Collection names become file names: one that is not a plain file name stays out.
         coverage.collections.filter(({ name }) => isPlainFileName(name)),
         async ({ name }) => ({ name, layer: await manager.getCollection(name) }),
       );
@@ -74,6 +85,16 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     }
 
     const pulledNames = collections.map(({ name }) => name);
+    const linkedFiles = findLinkedFiles(flags.dir, pulledNames);
+    if (linkedFiles.length) {
+      this.logger.error(
+        `The pull writes regular files only. Replace these symbolic links: ${linkedFiles.join(
+          ', ',
+        )}.`,
+      );
+      this.exit(1);
+    }
+
     if (!flags.yes && hasLocalChanges(flags.dir, previousState, pulledNames)) {
       if (!interactive) {
         this.logger.error(
@@ -99,7 +120,13 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     writePull(flags.dir, projectId, collections, previousState);
 
     if (flags.json) {
-      this.log(JSON.stringify({ directory: flags.dir, collections: pulledNames }, null, 2));
+      this.log(
+        JSON.stringify(
+          { directory: flags.dir, collections: pulledNames, skipped: skippedNames },
+          null,
+          2,
+        ),
+      );
       return;
     }
 
@@ -108,5 +135,10 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
         flags.dir
       }.`,
     );
+    if (skippedNames.length) {
+      this.logger.warn(
+        `Not pulled, as their names cannot be file names: ${skippedNames.join(', ')}.`,
+      );
+    }
   }
 }

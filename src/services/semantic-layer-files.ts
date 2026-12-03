@@ -1,6 +1,14 @@
 import type { SemanticLayerCollection, SemanticLayerDescription } from './semantic-layer-manager';
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  unlinkSync,
+  writeFileSync,
+} from 'fs';
 import path from 'path';
 
 import editDistance from '../utils/edit-distance';
@@ -211,7 +219,17 @@ export function readPullState(directory: string): PullState | null {
   const statePath = path.join(directory, PULL_STATE_FILE);
   if (!existsSync(statePath)) return null;
 
-  return JSON.parse(readFileSync(statePath, 'utf8'));
+  try {
+    return JSON.parse(readFileSync(statePath, 'utf8'));
+  } catch {
+    throw new Error(`${statePath} is not valid JSON.`);
+  }
+}
+
+export function findLinkedFiles(directory: string, pulledNames: string[]): string[] {
+  return [PULL_STATE_FILE, ...pulledNames.map(name => `${name}.json`)]
+    .map(name => path.join(directory, name))
+    .filter(filePath => lstatSync(filePath, { throwIfNoEntry: false })?.isSymbolicLink());
 }
 
 export function isPlainFileName(name: string): boolean {
@@ -242,15 +260,14 @@ export function hasLocalChanges(
   previousState: PullState | null,
   pulledNames: string[],
 ): boolean {
-  // Lowercased because a case-insensitive filesystem writes "Orders.json" over "orders.json".
+  // A case-insensitive filesystem writes "Orders.json" over "orders.json", and HFS+ lists names in NFD.
+  const comparable = (name: string) => name.toLowerCase().normalize('NFC');
   const replacedNames = new Set(
-    [...pulledNames, ...Object.keys(previousState?.collections ?? {})].map(name =>
-      name.toLowerCase(),
-    ),
+    [...pulledNames, ...Object.keys(previousState?.collections ?? {})].map(comparable),
   );
 
   return readCollectionFiles(directory).some(({ collection, raw }) => {
-    if (!replacedNames.has(collection.toLowerCase())) return false;
+    if (!replacedNames.has(comparable(collection))) return false;
 
     const pulled = previousState?.collections[collection];
     if (!pulled) return true;

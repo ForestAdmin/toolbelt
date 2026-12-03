@@ -321,6 +321,39 @@ describe('semantic-layer:status', () => {
       }));
   });
 
+  describe('when the folder holds a JSON file that is not a collection file', () => {
+    it('leaves it out of the report', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+        fs.writeFileSync(path.join(directory, 'tsconfig.json'), '{ "compilerOptions": {} }');
+
+        return runStatus(directory, {
+          api: statusApi(),
+          std: [{ out: 'Problems' }, { out: 'None.' }],
+        });
+      }));
+  });
+
+  describe('when .pull-state.json is not valid JSON', () => {
+    it('names the file, calls no API and exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+        fs.writeFileSync(path.join(directory, '.pull-state.json'), '<<<<<<< HEAD');
+
+        return runStatus(directory, {
+          std: [
+            {
+              err: `× ${path.join(
+                directory,
+                '.pull-state.json',
+              )} is not valid JSON. Run semantic-layer:pull to write it again.`,
+            },
+          ],
+          exitCode: 1,
+        });
+      }));
+  });
+
   describe('when the folder holds no pull', () => {
     it('calls no API and exits 1', () =>
       inTemporaryDirectory(directory =>

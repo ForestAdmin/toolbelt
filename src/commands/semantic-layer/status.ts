@@ -52,6 +52,14 @@ function unknownElementProblem(file: string, element: Element, elements: Element
   };
 }
 
+function holdsCollectionKey(raw: string): boolean {
+  try {
+    return JSON.parse(raw)?.collection !== undefined;
+  } catch {
+    return true;
+  }
+}
+
 function compareWithForest(
   fileName: string,
   file: CollectionFile,
@@ -132,7 +140,14 @@ export default class SemanticLayerStatusCommand extends AbstractSemanticLayerCom
   protected async runAuthenticated(): Promise<void> {
     const { flags } = await this.parse(SemanticLayerStatusCommand);
 
-    const state = readPullState(flags.dir);
+    let state: ReturnType<typeof readPullState>;
+    try {
+      state = readPullState(flags.dir);
+    } catch (error) {
+      this.logger.error(`${(error as Error).message} Run semantic-layer:pull to write it again.`);
+      this.exit(1);
+    }
+
     if (!state) {
       this.logger.error(`No pull found in ${flags.dir}: run semantic-layer:pull first.`);
       this.exit(1);
@@ -199,6 +214,9 @@ export default class SemanticLayerStatusCommand extends AbstractSemanticLayerCom
   ): Promise<Report> {
     const fileName = `${collection}.json`;
     const report: Report = { problems: [], changedInForest: [], localChanges: [] };
+    if (!Object.keys(state.collections).includes(collection) && !holdsCollectionKey(raw)) {
+      return report;
+    }
 
     const { file, problems } = parseCollectionFile(collection, raw);
     if (!file) {
