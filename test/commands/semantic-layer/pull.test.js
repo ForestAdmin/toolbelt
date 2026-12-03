@@ -373,7 +373,7 @@ describe('semantic-layer:pull', () => {
   });
 
   describe('when .pull-state.json is not valid JSON', () => {
-    it('with --yes, writes the pull again', async () => {
+    it('with --yes, says it is ignored and writes the pull again', async () => {
       expect.hasAssertions();
 
       await inTemporaryDirectory(async directory => {
@@ -382,7 +382,16 @@ describe('semantic-layer:pull', () => {
         await runPull(directory, {
           commandArgs: ['-p', '2', '--dir', directory, '--yes'],
           api: pullApi(),
-          std: [{ out: '2 collections pulled' }],
+          std: [
+            {
+              err: `Δ ${path.join(
+                directory,
+                '.pull-state.json',
+              )} is not valid JSON. It is ignored: the files of collections removed since your last pull stay in the folder.`,
+            },
+            { out: '2 collections pulled' },
+          ],
+          assertNoStdError: false,
         });
 
         expect(readJson(path.join(directory, '.pull-state.json')).projectId).toBe(2);

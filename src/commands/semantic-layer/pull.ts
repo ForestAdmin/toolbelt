@@ -51,9 +51,15 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     let previousState: ReturnType<typeof readPullState>;
     try {
       previousState = readPullState(flags.dir);
-    } catch {
+    } catch (error) {
       // Without a baseline every existing file counts as a local change, so nothing is lost.
       previousState = null;
+      this.logger.warn(
+        `${
+          (error as Error).message
+        } It is ignored: the files of collections removed since your last pull stay in the folder.`,
+        { std: 'err' },
+      );
     }
     const requestedProjectId = flags.projectId ?? previousState?.projectId;
 
