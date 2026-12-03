@@ -77,6 +77,10 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
     }),
   };
 
+  private json = false;
+
+  private changes: LocalChange[] = [];
+
   constructor(argv: string[], config: Config, plan?) {
     super(argv, config, plan);
     const { assertPresent, inquirer } = this.context;
@@ -102,6 +106,8 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
       return;
     }
 
+    this.json = Boolean(flags.json);
+    this.changes = changes;
     const conflicts = changes.filter(isConflict);
     if (!flags.json) this.logChanges(changes, conflicts);
 
@@ -115,7 +121,7 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
     }
 
     if (!flags.yes && !(await this.confirmPush(changes.length, interactive))) {
-      this.logger.info('Aborted: nothing was pushed.');
+      this.reportAborted(conflicts);
       return;
     }
 
@@ -163,6 +169,15 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
         // eslint-disable-next-line no-await-in-loop
         result = await manager.writeDescriptions(writes);
       } catch (error) {
+        if (this.json) {
+          this.logResultAsJson({
+            dryRun: false,
+            changes,
+            pushed: changes.slice(0, start),
+            batchIds,
+          });
+        }
+
         this.failOnBatchError(error, batch, writes, start);
       }
 
@@ -301,6 +316,11 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
     return this.exit(1);
   }
 
+  private reportAborted(conflicts: LocalChange[]): void {
+    if (this.json) this.logResultAsJson({ dryRun: false, changes: this.changes, conflicts });
+    else this.logger.info('Aborted: nothing was pushed.');
+  }
+
   private reportNoChange(json: boolean, dryRun: boolean): void {
     if (json) this.logResultAsJson({ dryRun });
     else this.logger.info('No local change to push.');
@@ -319,6 +339,7 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
 
   private async confirmPush(count: number, interactive: boolean): Promise<boolean> {
     if (!interactive) {
+      if (this.json) this.logResultAsJson({ dryRun: false, changes: this.changes });
       this.logger.error('Without a terminal, the CLI cannot ask to confirm: pass --yes.');
       this.exit(1);
     }

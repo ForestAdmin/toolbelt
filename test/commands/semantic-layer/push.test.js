@@ -690,6 +690,72 @@ describe('semantic-layer:push', () => {
         });
       }));
 
+    it('prints the changes as JSON without a terminal and without --yes, then exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { ...ordersFile, fields: { id: 'Order id', status: 'Order state' } });
+
+        return runPush(directory, {
+          args: ['--json'],
+          api: statusApi(),
+          std: [
+            {
+              out: {
+                dryRun: false,
+                problems: [],
+                batchIds: [],
+                changes: [
+                  {
+                    collection: 'orders',
+                    type: 'field',
+                    name: 'id',
+                    before: null,
+                    after: 'Order id',
+                  },
+                ],
+                conflicts: [],
+                pushed: [],
+                skipped: [],
+              },
+            },
+          ],
+          exitCode: 1,
+          assertNoStdError: false,
+        });
+      }));
+
+    it('prints what was pushed as JSON when the batch is refused, then exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { ...ordersFile, fields: { id: 'Order id', status: 'Order state' } });
+
+        return runPush(directory, {
+          args: ['--yes', '--json'],
+          api: [...statusApi(), batchApi([idWrite], [403, { errors: [{ detail: 'Forbidden' }] }])],
+          std: [
+            {
+              out: {
+                dryRun: false,
+                problems: [],
+                batchIds: [],
+                changes: [
+                  {
+                    collection: 'orders',
+                    type: 'field',
+                    name: 'id',
+                    before: null,
+                    after: 'Order id',
+                  },
+                ],
+                conflicts: [],
+                pushed: [],
+                skipped: [],
+              },
+            },
+          ],
+          exitCode: 1,
+          assertNoStdError: false,
+        });
+      }));
+
     it('prints the problems as JSON, then exits 1', () =>
       inTemporaryDirectory(directory => {
         writeFiles(directory, { ...ordersFile, actions: { 'Relase transfer': 'Sends it' } });
