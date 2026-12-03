@@ -1,4 +1,4 @@
-import type { LocalChange } from '../../services/semantic-layer-check';
+import type { LocalChange, Problem } from '../../services/semantic-layer-check';
 import type { PullState } from '../../services/semantic-layer-files';
 import type SemanticLayerManager from '../../services/semantic-layer-manager';
 import type {
@@ -11,7 +11,11 @@ import { Flags } from '@oclif/core';
 
 import AbstractSemanticLayerCommand from '../../abstract-semantic-layer-command';
 import { describeChange, toJsonElement } from '../../services/semantic-layer-check';
-import { DEFAULT_DIRECTORY, writePullState } from '../../services/semantic-layer-files';
+import {
+  DEFAULT_DIRECTORY,
+  toPulledDescription,
+  writePullState,
+} from '../../services/semantic-layer-files';
 
 const MAX_BATCH_WRITES = 1000;
 
@@ -89,16 +93,12 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
       flags.projectId,
     );
 
-    if (report.problems.length) {
-      this.logProblems(report.problems);
-      this.logger.error('Nothing was pushed: fix the problems above first.');
-      this.exit(1);
-    }
+    if (report.problems.length) this.exitOnProblems(flags.json, dryRun, report.problems);
 
     // An emptied description is either a problem above or one Forest never had: nothing to send.
     const changes = report.localChanges.filter(({ text }) => text.trim());
     if (!changes.length) {
-      this.logger.info('No local change to push.');
+      this.reportNoChange(flags.json, dryRun);
       return;
     }
 
@@ -106,10 +106,7 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
     if (!flags.json) this.logChanges(changes, conflicts);
 
     if (conflicts.length && (dryRun || !interactive)) {
-      this.logger.error(
-        `Nothing was pushed: ${conflicts.length} description changed in Forest since your pull.`,
-      );
-      this.exit(1);
+      this.exitOnConflicts(flags.json, dryRun, changes, conflicts);
     }
 
     if (dryRun) {
@@ -122,7 +119,8 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
       return;
     }
 
-    const overwrite = conflicts.length > 0 && (await this.askToConfirm('Overwrite them?'));
+    const overwrite =
+      !flags.yes && conflicts.length > 0 && (await this.askToConfirm('Overwrite them?'));
     const skipped = overwrite ? [] : conflicts;
     const toPush = changes.filter(change => !skipped.includes(change));
 
@@ -170,10 +168,9 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
 
       result.descriptions.forEach((description, index) => {
         const { element } = batch[index];
-        state.collections[element.collection][element.key] = {
-          versionId: description.versionId,
-          text: description.text ?? '',
-        };
+        // A file written by hand for a collection added after the pull has no entry yet.
+        state.collections[element.collection] ??= {};
+        state.collections[element.collection][element.key] = toPulledDescription(description);
       });
       writePullState(directory, state);
       if (result.batchId) batchIds.push(result.batchId);
@@ -238,23 +235,30 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
 
   private logResultAsJson({
     dryRun,
-    changes,
-    conflicts,
-    pushed,
-    skipped,
+    problems = [],
+    changes = [],
+    conflicts = [],
+    pushed = [],
+    skipped = [],
     batchIds = [],
   }: {
     dryRun: boolean;
-    changes: LocalChange[];
-    conflicts: LocalChange[];
-    pushed: LocalChange[];
-    skipped: LocalChange[];
+    problems?: Problem[];
+    changes?: LocalChange[];
+    conflicts?: LocalChange[];
+    pushed?: LocalChange[];
+    skipped?: LocalChange[];
     batchIds?: string[];
   }): void {
     this.log(
       JSON.stringify(
         {
           dryRun,
+          problems: problems.map(({ file, element, message }) => ({
+            file,
+            element: element && toJsonElement(element),
+            message,
+          })),
           batchIds,
           changes: changes.map(({ element, description, text }) => ({
             ...toJsonElement(element),
@@ -275,9 +279,36 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
     );
   }
 
+  private exitOnProblems(json: boolean, dryRun: boolean, problems: Problem[]): never {
+    if (json) this.logResultAsJson({ dryRun, problems });
+    else this.logProblems(problems);
+    this.logger.error('Nothing was pushed: fix the problems above first.');
+
+    return this.exit(1);
+  }
+
+  private exitOnConflicts(
+    json: boolean,
+    dryRun: boolean,
+    changes: LocalChange[],
+    conflicts: LocalChange[],
+  ): never {
+    if (json) this.logResultAsJson({ dryRun, changes, conflicts });
+    this.logger.error(
+      `Nothing was pushed: ${conflicts.length} description changed in Forest since your pull.`,
+    );
+
+    return this.exit(1);
+  }
+
+  private reportNoChange(json: boolean, dryRun: boolean): void {
+    if (json) this.logResultAsJson({ dryRun });
+    else this.logger.info('No local change to push.');
+  }
+
   private reportDryRun(json: boolean, changes: LocalChange[], conflicts: LocalChange[]): void {
     if (json) {
-      this.logResultAsJson({ dryRun: true, changes, conflicts, pushed: [], skipped: [] });
+      this.logResultAsJson({ dryRun: true, changes, conflicts });
       return;
     }
 

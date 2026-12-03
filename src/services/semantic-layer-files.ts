@@ -278,6 +278,10 @@ export function hasLocalChanges(
   });
 }
 
+export function toPulledDescription(description: SemanticLayerDescription): PulledDescription {
+  return { versionId: description.versionId, text: description.text ?? '' };
+}
+
 export function writePullState(directory: string, state: PullState): void {
   writeFileSync(path.join(directory, PULL_STATE_FILE), `${JSON.stringify(state, null, 2)}\n`);
 }
@@ -306,7 +310,7 @@ export function writePull(
     state.collections[name] = Object.fromEntries(
       serverElements(name, layer).map(({ element, description }) => [
         element.key,
-        { versionId: description.versionId, text: description.text ?? '' },
+        toPulledDescription(description),
       ]),
     );
   });

@@ -229,6 +229,7 @@ describe('semantic-layer:push', () => {
             {
               out: {
                 dryRun: false,
+                problems: [],
                 batchIds: ['batch-1'],
                 changes: [
                   {
@@ -530,6 +531,180 @@ describe('semantic-layer:push', () => {
       }));
   });
 
+  describe('with --yes in a terminal and an element changed in Forest after the pull', () => {
+    it('asks nothing, pushes everything else and lists the conflict as skipped', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runPush(directory, {
+          args: ['--yes'],
+          additionnalStep: inTerminal,
+          api: [
+            ...statusApi(bobChangedStatus),
+            batchApi(
+              [idWrite, workflowWrite],
+              [
+                200,
+                {
+                  batchId: 'batch-1',
+                  descriptions: [savedAs(idWrite, 20), savedAs(workflowWrite, 22)],
+                },
+              ],
+            ),
+          ],
+          std: [
+            { out: '2 descriptions pushed to' },
+            {
+              out: [
+                'Skipped, changed in Forest since your pull:',
+                '  orders › field status, by Bob Other on 2026-12-01 09:30 UTC',
+              ].join('\n'),
+            },
+          ],
+        });
+      }));
+  });
+
+  describe('when a file was written by hand for a collection the pull does not hold', () => {
+    it('pushes its descriptions and records them in the pull state', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writeFiles(directory, ordersFile);
+        fs.writeFileSync(
+          path.join(directory, 'invoices.json'),
+          JSON.stringify({
+            collection: 'invoices',
+            description: 'Bills sent',
+            fields: {},
+            actions: {},
+            workflows: {},
+          }),
+        );
+        const write = {
+          element: { type: 'collection', collectionName: 'invoices', elementName: null },
+          baseVersionId: null,
+          text: 'Bills sent',
+        };
+
+        await runPush(directory, {
+          args: ['--yes'],
+          api: [
+            () => getEnvironmentListValid(),
+            () =>
+              serverApi()
+                .get(`${COLLECTIONS_PATH}/invoices`)
+                .reply(200, { collection: neverDescribed, fields: {}, actions: {}, workflows: [] }),
+            () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, ordersLayer),
+            batchApi([write], [200, { batchId: 'batch-1', descriptions: [savedAs(write, 30)] }]),
+          ],
+          std: [{ out: '1 descriptions pushed to' }],
+        });
+
+        expect(readState(directory).collections.invoices).toStrictEqual({
+          collection: { versionId: 30, text: 'Bills sent' },
+        });
+      });
+    });
+  });
+
+  describe('with --json', () => {
+    it('prints JSON when nothing changed locally', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, ordersFile);
+
+        return runPush(directory, {
+          args: ['--json'],
+          api: statusApi(),
+          std: [
+            {
+              out: {
+                dryRun: false,
+                problems: [],
+                batchIds: [],
+                changes: [],
+                conflicts: [],
+                pushed: [],
+                skipped: [],
+              },
+            },
+          ],
+        });
+      }));
+
+    it('prints the conflicts as JSON on a dry run, then exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { ...ordersFile, fields: { id: '', status: 'Shipping state' } });
+
+        return runPush(directory, {
+          args: ['--dry-run', '--json'],
+          api: statusApi(bobChangedStatus),
+          std: [
+            {
+              out: {
+                dryRun: true,
+                problems: [],
+                batchIds: [],
+                changes: [
+                  {
+                    collection: 'orders',
+                    type: 'field',
+                    name: 'status',
+                    before: 'Delivery state',
+                    after: 'Shipping state',
+                  },
+                ],
+                conflicts: [
+                  {
+                    collection: 'orders',
+                    type: 'field',
+                    name: 'status',
+                    author: bob,
+                    updatedAt: '2026-12-01T09:30:00.000Z',
+                  },
+                ],
+                pushed: [],
+                skipped: [],
+              },
+            },
+          ],
+          exitCode: 1,
+          assertNoStdError: false,
+        });
+      }));
+
+    it('prints the problems as JSON, then exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { ...ordersFile, actions: { 'Relase transfer': 'Sends it' } });
+
+        return runPush(directory, {
+          args: ['--json'],
+          api: statusApi(),
+          std: [
+            {
+              out: {
+                dryRun: false,
+                problems: [
+                  {
+                    file: 'orders.json',
+                    element: { collection: 'orders', type: 'action', name: 'Relase transfer' },
+                    message: 'unknown action. Did you mean "Release transfer"?',
+                  },
+                ],
+                batchIds: [],
+                changes: [],
+                conflicts: [],
+                pushed: [],
+                skipped: [],
+              },
+            },
+          ],
+          exitCode: 1,
+          assertNoStdError: false,
+        });
+      }));
+  });
+
   describe('when there are more than 1000 local changes', () => {
     it('sends them in batches of 1000', async () => {
       expect.hasAssertions();
@@ -591,6 +766,94 @@ describe('semantic-layer:push', () => {
           versionId: 1,
           text: 'About field1000',
         });
+      });
+    });
+
+    it('keeps the versions of the first batch when the second one is refused', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        const names = Array.from({ length: 1001 }, (_, index) => `field${index}`);
+        const layer = {
+          collection: neverDescribed,
+          fields: Object.fromEntries(names.map(name => [name, neverDescribed])),
+          actions: {},
+          workflows: [],
+        };
+        writeFiles(
+          directory,
+          {
+            collection: 'orders',
+            description: '',
+            fields: Object.fromEntries(names.map(name => [name, `About ${name}`])),
+            actions: {},
+            workflows: {},
+          },
+          {
+            projectId: 2,
+            collections: {
+              orders: {
+                collection: { versionId: null, text: '' },
+                ...Object.fromEntries(
+                  names.map(name => [`field/${name}`, { versionId: null, text: '' }]),
+                ),
+              },
+            },
+          },
+        );
+        const writes = names.map(name => ({
+          element: { type: 'field', collectionName: 'orders', elementName: name },
+          baseVersionId: null,
+          text: `About ${name}`,
+        }));
+        const lastElement = writes[1000].element;
+
+        await runPush(directory, {
+          args: ['--yes'],
+          api: [
+            () => getEnvironmentListValid(),
+            () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, layer),
+            batchApi(writes.slice(0, 1000), [
+              200,
+              {
+                batchId: 'batch',
+                descriptions: writes
+                  .slice(0, 1000)
+                  .map((write, index) => savedAs(write, index + 1)),
+              },
+            ]),
+            batchApi(writes.slice(1000), [
+              409,
+              {
+                errors: [
+                  {
+                    detail: 'Some descriptions changed since the versions this batch was based on',
+                    meta: {
+                      conflicts: [
+                        {
+                          element: lastElement,
+                          text: 'Other',
+                          author: { id: 8, firstName: 'Bob', lastName: 'Other' },
+                          updatedAt: '2026-12-01T09:30:00.000Z',
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            ]),
+          ],
+          std: [
+            {
+              err: 'Only the first 1000 descriptions were pushed: changed in Forest during the push, run the command again.',
+            },
+          ],
+          exitCode: 1,
+        });
+
+        const { orders } = readState(directory).collections;
+        expect(orders['field/field0']).toStrictEqual({ versionId: 1, text: 'About field0' });
+        expect(orders['field/field1000']).toStrictEqual({ versionId: null, text: '' });
       });
     });
   });
