@@ -1,3 +1,10 @@
+## [5.29.1](https://github.com/ForestAdmin/toolbelt/compare/v5.29.0...v5.29.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **package:** stop running patch-package when users install the cli ([#874](https://github.com/ForestAdmin/toolbelt/issues/874)) ([6246d91](https://github.com/ForestAdmin/toolbelt/commit/6246d91ceaabcc8e8dbae7ca564b454225641e4f))
+
 # [5.29.0](https://github.com/ForestAdmin/toolbelt/compare/v5.28.0...v5.29.0) (2026-12-02)
 
 
