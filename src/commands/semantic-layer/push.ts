@@ -45,6 +45,25 @@ function isSameElement(left: SemanticLayerElement, right: SemanticLayerElement):
   );
 }
 
+function batchConflictsOf(error: unknown): BatchConflict[] | undefined {
+  const { response } = error as {
+    response?: { body?: { errors?: Array<{ meta?: { conflicts?: BatchConflict[] } }> } };
+  };
+
+  return response?.body?.errors?.[0]?.meta?.conflicts;
+}
+
+function refusedChanges(
+  error: unknown,
+  batch: LocalChange[],
+  writes: SemanticLayerWrite[],
+): LocalChange[] {
+  return (batchConflictsOf(error) ?? [])
+    .map(conflict => writes.findIndex(write => isSameElement(write.element, conflict.element)))
+    .filter(index => index >= 0)
+    .map(index => batch[index]);
+}
+
 function isConflict({ text, pulledVersionId, description }: LocalChange): boolean {
   return description.versionId !== pulledVersionId && description.text !== text;
 }
@@ -173,6 +192,7 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
           this.logResultAsJson({
             dryRun: false,
             changes,
+            conflicts: refusedChanges(error, batch, writes),
             pushed: changes.slice(0, start),
             batchIds,
           });
@@ -184,7 +204,14 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
       result.descriptions.forEach((description, index) => {
         const { element } = batch[index];
         // A file written by hand for a collection added after the pull has no entry yet.
-        state.collections[element.collection] ??= {};
+        if (!Object.prototype.hasOwnProperty.call(state.collections, element.collection)) {
+          Object.defineProperty(state.collections, element.collection, {
+            value: {},
+            enumerable: true,
+            writable: true,
+          });
+        }
+
         state.collections[element.collection][element.key] = toPulledDescription(description);
       });
       writePullState(directory, state);
@@ -200,11 +227,8 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
     writes: SemanticLayerWrite[],
     pushedBefore: number,
   ): never {
-    const { status, response } = error as {
-      status?: number;
-      response?: { body?: { errors?: Array<{ meta?: { conflicts?: BatchConflict[] } }> } };
-    };
-    const conflicts = response?.body?.errors?.[0]?.meta?.conflicts;
+    const { status } = error as { status?: number };
+    const conflicts = batchConflictsOf(error);
     if (status !== 409 || !conflicts) {
       if (pushedBefore)
         this.logger.warn(`${pushedBefore} descriptions were pushed before this error.`);

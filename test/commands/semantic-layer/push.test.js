@@ -756,6 +756,90 @@ describe('semantic-layer:push', () => {
         });
       }));
 
+    it('lists the elements refused by a batch as conflicts in the JSON, then exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runPush(directory, {
+          args: ['--yes', '--json'],
+          api: [
+            ...statusApi(),
+            batchApi(
+              [idWrite, statusWrite, workflowWrite],
+              [
+                409,
+                {
+                  errors: [
+                    {
+                      detail:
+                        'Some descriptions changed since the versions this batch was based on',
+                      meta: {
+                        conflicts: [
+                          {
+                            element: statusElement,
+                            text: 'Delivery state',
+                            author: { id: 8, firstName: 'Bob', lastName: 'Other' },
+                            updatedAt: '2026-12-01T09:30:00.000Z',
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              ],
+            ),
+          ],
+          std: [
+            {
+              out: '"conflicts": [\n    {\n      "collection": "orders",\n      "type": "field",\n      "name": "status"',
+            },
+          ],
+          exitCode: 1,
+          assertNoStdError: false,
+        });
+      }));
+
+    it('records a hand-added collection named constructor in the pull state', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writeFiles(directory, ordersFile);
+        fs.writeFileSync(
+          path.join(directory, 'constructor.json'),
+          JSON.stringify({
+            collection: 'constructor',
+            description: 'Builders',
+            fields: {},
+            actions: {},
+            workflows: {},
+          }),
+        );
+        const write = {
+          element: { type: 'collection', collectionName: 'constructor', elementName: null },
+          baseVersionId: null,
+          text: 'Builders',
+        };
+
+        await runPush(directory, {
+          args: ['--yes'],
+          api: [
+            () => getEnvironmentListValid(),
+            () =>
+              serverApi()
+                .get(`${COLLECTIONS_PATH}/constructor`)
+                .reply(200, { collection: neverDescribed, fields: {}, actions: {}, workflows: [] }),
+            () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, ordersLayer),
+            batchApi([write], [200, { batchId: 'batch-1', descriptions: [savedAs(write, 31)] }]),
+          ],
+          std: [{ out: '1 descriptions pushed to' }],
+        });
+
+        expect(readState(directory).collections.constructor).toStrictEqual({
+          collection: { versionId: 31, text: 'Builders' },
+        });
+      });
+    });
+
     it('prints the problems as JSON, then exits 1', () =>
       inTemporaryDirectory(directory => {
         writeFiles(directory, { ...ordersFile, actions: { 'Relase transfer': 'Sends it' } });
