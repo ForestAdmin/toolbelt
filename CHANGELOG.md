@@ -1,3 +1,10 @@
+# [5.29.0](https://github.com/ForestAdmin/toolbelt/compare/v5.28.0...v5.29.0) (2026-12-02)
+
+
+### Features
+
+* **semantic-layer:** add the semantic-layer:get command to read a collection ([#872](https://github.com/ForestAdmin/toolbelt/issues/872)) ([e719724](https://github.com/ForestAdmin/toolbelt/commit/e719724ce41298de962c707c57722e89860386eb))
+
 # [5.28.0](https://github.com/ForestAdmin/toolbelt/compare/v5.27.5...v5.28.0) (2026-12-02)
 
 
