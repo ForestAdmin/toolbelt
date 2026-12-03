@@ -26,7 +26,7 @@ export default abstract class AbstractSemanticLayerCommand extends AbstractAuthe
 
   protected async connectToProduction(
     projectId: number | undefined,
-  ): Promise<{ manager: SemanticLayerManager; productionName: string }> {
+  ): Promise<{ manager: SemanticLayerManager; productionName: string; projectId: number }> {
     const config = await withCurrentProject({ ...this.env, projectId });
     let environments: Array<{ id: string; name: string; type: string }>;
     try {
@@ -51,6 +51,7 @@ export default abstract class AbstractSemanticLayerCommand extends AbstractAuthe
     return {
       manager: new SemanticLayerManager(Number(config.projectId), Number(production.id)),
       productionName: production.name,
+      projectId: Number(config.projectId),
     };
   }
 

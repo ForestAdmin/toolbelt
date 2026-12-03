@@ -8,6 +8,7 @@
 import type { JsonPatchOp } from './types';
 import type { WorkflowSpec } from './workflow-bpmn';
 
+import editDistance from '../../utils/edit-distance';
 import { WorkflowSpecError } from './workflow-bpmn';
 
 /** The hand-authored apply spec: a {@link WorkflowSpec} plus upsert extras. */
@@ -93,27 +94,6 @@ const BRANCH_FIELD_TYPES: Record<string, 'boolean' | 'string'> = {
 
 /** Mirrors the server patch whitelist (`patch-rules.ts` NUM_OR_UUID): a workflow id is numeric or a UUID. */
 const WORKFLOW_ID_RE = /^([0-9]+|[0-9a-fA-F-]{36})$/;
-
-/** Case-insensitive Levenshtein distance, for "did you mean" suggestions. */
-function editDistance(from: string, to: string): number {
-  const a = from.toLowerCase();
-  const b = to.toLowerCase();
-  let previous = Array.from({ length: b.length + 1 }, (unused, j) => j);
-
-  for (let i = 1; i <= a.length; i += 1) {
-    const current = [i];
-    for (let j = 1; j <= b.length; j += 1) {
-      current[j] = Math.min(
-        previous[j] + 1,
-        current[j - 1] + 1,
-        previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
-      );
-    }
-    previous = current;
-  }
-
-  return previous[b.length];
-}
 
 function unknownFieldError(key: string, validFields: string[], where: string): WorkflowSpecError {
   const [best] = validFields

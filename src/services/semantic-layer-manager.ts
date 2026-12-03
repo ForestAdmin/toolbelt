@@ -43,6 +43,12 @@ export default class SemanticLayerManager {
     return response.body;
   }
 
+  async getCoverage(): Promise<{ collections: Array<{ name: string }> }> {
+    const response = await this.request('get', 'coverage').send();
+
+    return response.body;
+  }
+
   async getDescription(elementPath: string): Promise<SemanticLayerDescription> {
     const response = await this.request('get', `descriptions/${elementPath}`).send();
 
