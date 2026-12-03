@@ -453,6 +453,23 @@ describe('semantic-layer:push', () => {
       }));
   });
 
+  describe('when -p names another project than the pull', () => {
+    it('writes nothing and exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runPush(directory, {
+          args: ['--yes', '-p', '3'],
+          std: [
+            {
+              err: `${directory} holds a pull of project #2: pull project #3 into another folder.`,
+            },
+          ],
+          exitCode: 1,
+        });
+      }));
+  });
+
   describe('when there is no pull in the folder', () => {
     it('writes nothing and exits 1', () =>
       inTemporaryDirectory(directory =>

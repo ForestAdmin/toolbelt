@@ -116,9 +116,14 @@ export default abstract class AbstractSemanticLayerCommand extends AbstractAuthe
       this.exit(1);
     }
 
-    const { manager, productionName } = await this.connectToProduction(
-      projectId ?? state.projectId,
-    );
+    if (projectId !== undefined && projectId !== state.projectId) {
+      this.logger.error(
+        `${directory} holds a pull of project #${state.projectId}: pull project #${projectId} into another folder.`,
+      );
+      this.exit(1);
+    }
+
+    const { manager, productionName } = await this.connectToProduction(state.projectId);
     const reports = await mapInBatches(readCollectionFiles(directory), ({ collection, raw }) =>
       this.checkFile(manager, state, collection, raw),
     );
