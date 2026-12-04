@@ -68,6 +68,7 @@ Run `forest help <command>` for the flags of any command.
 | `layout:patch` | Patch the layout directly from a JSON file or stdin |
 | `workflow:apply` | Create or update a workflow from a JSON steps spec |
 | `semantic-layer:pull` / `semantic-layer:status` | Pull the descriptions of production into one JSON file per collection, see what changed locally and in Forest |
+| `semantic-layer:push` | Write the descriptions changed in those files to production, after a diff and a check for descriptions changed in Forest since the pull |
 | `semantic-layer:get` | Show the descriptions of one collection, its fields, actions and workflows in production |
 | `semantic-layer:patch` | Write the description of one collection, field, action or workflow in production |
 | `schema:update` / `schema:apply` / `schema:diff` | Refresh, apply or compare `.forestadmin-schema.json` |

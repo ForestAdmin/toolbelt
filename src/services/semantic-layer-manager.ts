@@ -17,6 +17,24 @@ export type SemanticLayerCollection = {
   workflows: Array<{ id: string; name: string; description: SemanticLayerDescription }>;
 };
 
+export type SemanticLayerElement = {
+  type: 'collection' | 'field' | 'action' | 'workflow';
+  collectionName: string | null;
+  elementName: string | null;
+};
+
+export type SemanticLayerWrite = {
+  element: SemanticLayerElement;
+  baseVersionId: number | null;
+  text: string;
+  overwrite?: boolean;
+};
+
+export type SemanticLayerBatch = {
+  batchId: string | null;
+  descriptions: Array<SemanticLayerDescription & { element: SemanticLayerElement }>;
+};
+
 export default class SemanticLayerManager {
   private readonly authenticator: { getAuthToken(): string };
 
@@ -68,7 +86,16 @@ export default class SemanticLayerManager {
     return response.body;
   }
 
-  private request(method: 'get' | 'put', path: string) {
+  async writeDescriptions(writes: SemanticLayerWrite[]): Promise<SemanticLayerBatch> {
+    const response = await this.request('post', 'descriptions/batch').send({
+      origin: 'cli',
+      writes,
+    });
+
+    return response.body;
+  }
+
+  private request(method: 'get' | 'put' | 'post', path: string) {
     return agent[method](
       `${this.serverUrl}/api/environments/${this.environmentId}/semantic-layer/${path}`,
     )

@@ -219,11 +219,15 @@ export function readPullState(directory: string): PullState | null {
   const statePath = path.join(directory, PULL_STATE_FILE);
   if (!existsSync(statePath)) return null;
 
+  let state: PullState;
   try {
-    return JSON.parse(readFileSync(statePath, 'utf8'));
+    state = JSON.parse(readFileSync(statePath, 'utf8'));
   } catch {
     throw new Error(`${statePath} is not valid JSON.`);
   }
+
+  // Collection names come from the server: `constructor` must not resolve on the prototype.
+  return { ...state, collections: Object.assign(Object.create(null), state.collections) };
 }
 
 export function findLinkedFiles(directory: string, pulledNames: string[]): string[] {
@@ -278,6 +282,23 @@ export function hasLocalChanges(
   });
 }
 
+export function toPulledDescription(description: SemanticLayerDescription): PulledDescription {
+  return { versionId: description.versionId, text: description.text ?? '' };
+}
+
+export function recordPushed(
+  state: PullState,
+  element: { collection: string; key: string },
+  description: SemanticLayerDescription,
+): void {
+  if (!state.collections[element.collection]) state.collections[element.collection] = {};
+  state.collections[element.collection][element.key] = toPulledDescription(description);
+}
+
+export function writePullState(directory: string, state: PullState): void {
+  writeFileSync(path.join(directory, PULL_STATE_FILE), `${JSON.stringify(state, null, 2)}\n`);
+}
+
 export function writePull(
   directory: string,
   projectId: number,
@@ -302,10 +323,10 @@ export function writePull(
     state.collections[name] = Object.fromEntries(
       serverElements(name, layer).map(({ element, description }) => [
         element.key,
-        { versionId: description.versionId, text: description.text ?? '' },
+        toPulledDescription(description),
       ]),
     );
   });
 
-  writeFileSync(path.join(directory, PULL_STATE_FILE), `${JSON.stringify(state, null, 2)}\n`);
+  writePullState(directory, state);
 }
