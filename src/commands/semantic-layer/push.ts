@@ -13,7 +13,7 @@ import AbstractSemanticLayerCommand from '../../abstract-semantic-layer-command'
 import { describeChange, toJsonElement } from '../../services/semantic-layer-check';
 import {
   DEFAULT_DIRECTORY,
-  toPulledDescription,
+  recordPushed,
   writePullState,
 } from '../../services/semantic-layer-files';
 
@@ -58,10 +58,23 @@ function refusedChanges(
   batch: LocalChange[],
   writes: SemanticLayerWrite[],
 ): LocalChange[] {
-  return (batchConflictsOf(error) ?? [])
-    .map(conflict => writes.findIndex(write => isSameElement(write.element, conflict.element)))
-    .filter(index => index >= 0)
-    .map(index => batch[index]);
+  return (batchConflictsOf(error) ?? []).flatMap(conflict => {
+    const index = writes.findIndex(write => isSameElement(write.element, conflict.element));
+    if (index < 0) return [];
+
+    const change = batch[index];
+
+    return [
+      {
+        ...change,
+        description: {
+          ...change.description,
+          author: conflict.author && { ...change.description.author, ...conflict.author },
+          updatedAt: conflict.updatedAt,
+        },
+      },
+    ];
+  });
 }
 
 function isConflict({ text, pulledVersionId, description }: LocalChange): boolean {
@@ -111,6 +124,7 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
     const { flags } = await this.parse(SemanticLayerPushCommand);
     const dryRun = Boolean(flags['dry-run']);
     const interactive = Boolean(process.stdin.isTTY);
+    this.logger.reserveStdout = Boolean(flags.json);
     const { manager, productionName, state, report } = await this.checkPull(
       flags.dir,
       flags.projectId,
@@ -140,7 +154,7 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
     }
 
     if (!flags.yes && !(await this.confirmPush(changes.length, interactive))) {
-      this.reportAborted(conflicts);
+      this.logger.info('Aborted: nothing was pushed.');
       return;
     }
 
@@ -205,19 +219,9 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
         this.failOnBatchError(error, batch, writes, start);
       }
 
-      result.descriptions.forEach((description, index) => {
-        const { element } = batch[index];
-        // A file written by hand for a collection added after the pull has no entry yet.
-        if (!Object.prototype.hasOwnProperty.call(state.collections, element.collection)) {
-          Object.defineProperty(state.collections, element.collection, {
-            value: {},
-            enumerable: true,
-            writable: true,
-          });
-        }
-
-        state.collections[element.collection][element.key] = toPulledDescription(description);
-      });
+      result.descriptions.forEach((description, index) =>
+        recordPushed(state, batch[index].element, description),
+      );
       writePullState(directory, state);
       if (result.batchId) batchIds.push(result.batchId);
     }
@@ -246,19 +250,9 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
           : 'Nothing was pushed'
       }: changed in Forest during the push, run the command again.`,
     );
-    conflicts.forEach(conflict => {
-      const index = writes.findIndex(write => isSameElement(write.element, conflict.element));
-      this.logger.error(
-        describeChange({
-          element: batch[index].element,
-          description: {
-            ...batch[index].description,
-            ...conflict,
-            author: conflict.author && { ...batch[index].description.author, ...conflict.author },
-          },
-        }),
-      );
-    });
+    refusedChanges(error, batch, writes).forEach(change =>
+      this.logger.error(describeChange(change)),
+    );
 
     return this.exit(1);
   }
@@ -344,11 +338,6 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
     return this.exit(1);
   }
 
-  private reportAborted(conflicts: LocalChange[]): void {
-    if (this.json) this.logResultAsJson({ dryRun: false, changes: this.changes, conflicts });
-    else this.logger.info('Aborted: nothing was pushed.');
-  }
-
   private reportNoChange(json: boolean, dryRun: boolean): void {
     if (json) this.logResultAsJson({ dryRun });
     else this.logger.info('No local change to push.');
@@ -366,9 +355,14 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
   }
 
   private async confirmPush(count: number, interactive: boolean): Promise<boolean> {
-    if (!interactive) {
+    // Under --json the question would land in the JSON on stdout.
+    if (!interactive || this.json) {
       if (this.json) this.logResultAsJson({ dryRun: false, changes: this.changes });
-      this.logger.error('Without a terminal, the CLI cannot ask to confirm: pass --yes.');
+      this.logger.error(
+        `${
+          this.json ? 'With --json' : 'Without a terminal'
+        }, the CLI cannot ask to confirm: pass --yes.`,
+      );
       this.exit(1);
     }
 

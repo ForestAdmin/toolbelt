@@ -121,6 +121,44 @@ const writeFiles = (directory, orders = editedOrdersFile, state = pullState) => 
   fs.writeFileSync(path.join(directory, '.pull-state.json'), JSON.stringify(state));
 };
 
+const writeManyChanges = directory => {
+  const names = Array.from({ length: 1001 }, (_, index) => `field${index}`);
+  const layer = {
+    collection: neverDescribed,
+    fields: Object.fromEntries(names.map(name => [name, neverDescribed])),
+    actions: {},
+    workflows: [],
+  };
+  writeFiles(
+    directory,
+    {
+      collection: 'orders',
+      description: '',
+      fields: Object.fromEntries(names.map(name => [name, `About ${name}`])),
+      actions: {},
+      workflows: {},
+    },
+    {
+      projectId: 2,
+      collections: {
+        orders: {
+          collection: { versionId: null, text: '' },
+          ...Object.fromEntries(
+            names.map(name => [`field/${name}`, { versionId: null, text: '' }]),
+          ),
+        },
+      },
+    },
+  );
+  const writes = names.map(name => ({
+    element: { type: 'field', collectionName: 'orders', elementName: name },
+    baseVersionId: null,
+    text: `About ${name}`,
+  }));
+
+  return { layer, writes };
+};
+
 const readState = directory =>
   JSON.parse(fs.readFileSync(path.join(directory, '.pull-state.json'), 'utf8'));
 
@@ -641,6 +679,47 @@ describe('semantic-layer:push', () => {
         });
       });
     });
+
+    it('records a hand-added collection named constructor in the pull state', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writeFiles(directory, ordersFile);
+        fs.writeFileSync(
+          path.join(directory, 'constructor.json'),
+          JSON.stringify({
+            collection: 'constructor',
+            description: 'Builders',
+            fields: {},
+            actions: {},
+            workflows: {},
+          }),
+        );
+        const write = {
+          element: { type: 'collection', collectionName: 'constructor', elementName: null },
+          baseVersionId: null,
+          text: 'Builders',
+        };
+
+        await runPush(directory, {
+          args: ['--yes'],
+          api: [
+            () => getEnvironmentListValid(),
+            () =>
+              serverApi()
+                .get(`${COLLECTIONS_PATH}/constructor`)
+                .reply(200, { collection: neverDescribed, fields: {}, actions: {}, workflows: [] }),
+            () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, ordersLayer),
+            batchApi([write], [200, { batchId: 'batch-1', descriptions: [savedAs(write, 31)] }]),
+          ],
+          std: [{ out: '1 descriptions pushed to' }],
+        });
+
+        expect(readState(directory).collections.constructor).toStrictEqual({
+          collection: { versionId: 31, text: 'Builders' },
+        });
+      });
+    });
   });
 
   describe('with --json', () => {
@@ -741,6 +820,22 @@ describe('semantic-layer:push', () => {
         });
       }));
 
+    it('refuses to ask in a terminal without --yes, then exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { ...ordersFile, fields: { id: 'Order id', status: 'Order state' } });
+
+        return runPush(directory, {
+          args: ['--json'],
+          additionnalStep: inTerminal,
+          api: statusApi(),
+          std: [
+            { out: '"after": "Order id"' },
+            { err: 'With --json, the CLI cannot ask to confirm: pass --yes.' },
+          ],
+          exitCode: 1,
+        });
+      }));
+
     it('prints what was pushed as JSON when the batch is refused, then exits 1', () =>
       inTemporaryDirectory(directory => {
         writeFiles(directory, { ...ordersFile, fields: { id: 'Order id', status: 'Order state' } });
@@ -809,54 +904,13 @@ describe('semantic-layer:push', () => {
           ],
           std: [
             {
-              out: '"conflicts": [\n    {\n      "collection": "orders",\n      "type": "field",\n      "name": "status"',
+              out: '"conflicts": [\n    {\n      "collection": "orders",\n      "type": "field",\n      "name": "status",\n      "author": {\n        "id": 8,\n        "firstName": "Bob",\n        "lastName": "Other",\n        "isServiceAccount": false\n      },\n      "updatedAt": "2026-12-01T09:30:00.000Z"',
             },
           ],
           exitCode: 1,
           assertNoStdError: false,
         });
       }));
-
-    it('records a hand-added collection named constructor in the pull state', async () => {
-      expect.hasAssertions();
-
-      await inTemporaryDirectory(async directory => {
-        writeFiles(directory, ordersFile);
-        fs.writeFileSync(
-          path.join(directory, 'constructor.json'),
-          JSON.stringify({
-            collection: 'constructor',
-            description: 'Builders',
-            fields: {},
-            actions: {},
-            workflows: {},
-          }),
-        );
-        const write = {
-          element: { type: 'collection', collectionName: 'constructor', elementName: null },
-          baseVersionId: null,
-          text: 'Builders',
-        };
-
-        await runPush(directory, {
-          args: ['--yes'],
-          api: [
-            () => getEnvironmentListValid(),
-            () =>
-              serverApi()
-                .get(`${COLLECTIONS_PATH}/constructor`)
-                .reply(200, { collection: neverDescribed, fields: {}, actions: {}, workflows: [] }),
-            () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, ordersLayer),
-            batchApi([write], [200, { batchId: 'batch-1', descriptions: [savedAs(write, 31)] }]),
-          ],
-          std: [{ out: '1 descriptions pushed to' }],
-        });
-
-        expect(readState(directory).collections.constructor).toStrictEqual({
-          collection: { versionId: 31, text: 'Builders' },
-        });
-      });
-    });
 
     it('prints the problems as JSON, then exits 1', () =>
       inTemporaryDirectory(directory => {
@@ -895,39 +949,7 @@ describe('semantic-layer:push', () => {
       expect.hasAssertions();
 
       await inTemporaryDirectory(async directory => {
-        const names = Array.from({ length: 1001 }, (_, index) => `field${index}`);
-        const layer = {
-          collection: neverDescribed,
-          fields: Object.fromEntries(names.map(name => [name, neverDescribed])),
-          actions: {},
-          workflows: [],
-        };
-        writeFiles(
-          directory,
-          {
-            collection: 'orders',
-            description: '',
-            fields: Object.fromEntries(names.map(name => [name, `About ${name}`])),
-            actions: {},
-            workflows: {},
-          },
-          {
-            projectId: 2,
-            collections: {
-              orders: {
-                collection: { versionId: null, text: '' },
-                ...Object.fromEntries(
-                  names.map(name => [`field/${name}`, { versionId: null, text: '' }]),
-                ),
-              },
-            },
-          },
-        );
-        const writes = names.map(name => ({
-          element: { type: 'field', collectionName: 'orders', elementName: name },
-          baseVersionId: null,
-          text: `About ${name}`,
-        }));
+        const { layer, writes } = writeManyChanges(directory);
         const reply = chunk => [
           200,
           {
@@ -954,43 +976,39 @@ describe('semantic-layer:push', () => {
       });
     });
 
+    it('keeps stdout to the JSON when the second batch fails with --json', () =>
+      inTemporaryDirectory(directory => {
+        const { layer, writes } = writeManyChanges(directory);
+
+        return runPush(directory, {
+          args: ['--yes', '--json'],
+          api: [
+            () => getEnvironmentListValid(),
+            () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, layer),
+            batchApi(writes.slice(0, 1000), [
+              200,
+              {
+                batchId: 'batch',
+                descriptions: writes
+                  .slice(0, 1000)
+                  .map((write, index) => savedAs(write, index + 1)),
+              },
+            ]),
+            batchApi(writes.slice(1000), [500, { errors: [{ detail: 'Internal error' }] }]),
+          ],
+          std: [
+            { out: '"batchIds": [\n    "batch"\n  ]' },
+            { err: '1000 descriptions were pushed before this error.' },
+          ],
+          exitCode: 1,
+        });
+      }));
+
     it('keeps the versions of the first batch when the second one is refused', async () => {
       expect.hasAssertions();
 
       await inTemporaryDirectory(async directory => {
-        const names = Array.from({ length: 1001 }, (_, index) => `field${index}`);
-        const layer = {
-          collection: neverDescribed,
-          fields: Object.fromEntries(names.map(name => [name, neverDescribed])),
-          actions: {},
-          workflows: [],
-        };
-        writeFiles(
-          directory,
-          {
-            collection: 'orders',
-            description: '',
-            fields: Object.fromEntries(names.map(name => [name, `About ${name}`])),
-            actions: {},
-            workflows: {},
-          },
-          {
-            projectId: 2,
-            collections: {
-              orders: {
-                collection: { versionId: null, text: '' },
-                ...Object.fromEntries(
-                  names.map(name => [`field/${name}`, { versionId: null, text: '' }]),
-                ),
-              },
-            },
-          },
-        );
-        const writes = names.map(name => ({
-          element: { type: 'field', collectionName: 'orders', elementName: name },
-          baseVersionId: null,
-          text: `About ${name}`,
-        }));
+        const { layer, writes } = writeManyChanges(directory);
         const lastElement = writes[1000].element;
 
         await runPush(directory, {
