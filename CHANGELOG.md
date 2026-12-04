@@ -1,3 +1,10 @@
+# [5.31.0](https://github.com/ForestAdmin/toolbelt/compare/v5.30.0...v5.31.0) (2026-12-04)
+
+
+### Features
+
+* **semantic-layer:** add the semantic-layer:push command ([#875](https://github.com/ForestAdmin/toolbelt/issues/875)) ([704a385](https://github.com/ForestAdmin/toolbelt/commit/704a38543ac759b39ef3aa7b05b4545e7840f4c1))
+
 # [5.30.0](https://github.com/ForestAdmin/toolbelt/compare/v5.29.1...v5.30.0) (2026-12-03)
 
 
