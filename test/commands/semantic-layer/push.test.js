@@ -334,6 +334,24 @@ describe('semantic-layer:push', () => {
       });
     });
 
+    it('in a terminal, says nothing was pushed when the only change is skipped', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { ...ordersFile, fields: { id: '', status: 'Shipping state' } });
+
+        return runPush(directory, {
+          additionnalStep: inTerminal,
+          api: statusApi(bobChangedStatus),
+          prompts: [
+            confirmPrompt('Push 1 descriptions?', true),
+            confirmPrompt('Overwrite them?', false),
+          ],
+          std: [
+            { out: 'Nothing was pushed.' },
+            { out: 'Skipped, changed in Forest since your pull:' },
+          ],
+        });
+      }));
+
     it('in a terminal, overwrites the conflict when the user agrees', () =>
       inTemporaryDirectory(directory => {
         writeFiles(directory);

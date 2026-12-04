@@ -156,9 +156,13 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
       return;
     }
 
-    this.logger.success(
-      `${toPush.length} descriptions pushed to ${this.chalk.bold(productionName)}.`,
-    );
+    if (toPush.length) {
+      this.logger.success(
+        `${toPush.length} descriptions pushed to ${this.chalk.bold(productionName)}.`,
+      );
+    } else {
+      this.logger.warn('Nothing was pushed.');
+    }
     if (skipped.length) {
       this.logger.warn('Skipped, changed in Forest since your pull:');
       skipped.forEach(change => this.log(`  ${describeChange(change)}`));
