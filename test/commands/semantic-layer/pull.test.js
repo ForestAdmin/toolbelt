@@ -752,4 +752,261 @@ describe('semantic-layer:pull', () => {
       });
     });
   });
+
+  describe('when --todo is given', () => {
+    const todoCoverage = {
+      roles: null,
+      collections: [
+        {
+          name: 'orders',
+          status: 'partial',
+          fields: [
+            { name: 'id', status: 'todo' },
+            { name: 'status', status: 'described' },
+          ],
+          actions: [{ name: 'Refund', status: 'todo' }],
+          workflows: [{ id: WORKFLOW_ID, name: 'KYC review', status: 'todo' }],
+        },
+        {
+          name: 'customers',
+          status: 'todo',
+          fields: [{ name: 'email', status: 'todo' }],
+          actions: [],
+          workflows: [],
+        },
+        {
+          name: 'cards',
+          status: 'described',
+          fields: [{ name: 'number', status: 'described' }],
+          actions: [],
+          workflows: [],
+        },
+      ],
+    };
+    const todoApi = () => [
+      () => getEnvironmentListValid(),
+      () => serverApi().get(`${SEMANTIC_LAYER_PATH}/coverage`).reply(200, todoCoverage),
+      () => serverApi().get(`${SEMANTIC_LAYER_PATH}/collections/orders`).reply(200, ordersLayer),
+      () =>
+        serverApi().get(`${SEMANTIC_LAYER_PATH}/collections/customers`).reply(200, customersLayer),
+    ];
+
+    it('writes only the elements with no description, plus each collection description', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        await runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--todo'],
+          api: todoApi(),
+          std: [{ out: `2 collections pulled from name2 into ${directory}.` }],
+        });
+
+        expect(fs.readdirSync(directory).sort()).toStrictEqual([
+          '.pull-state.json',
+          'customers.json',
+          'orders.json',
+        ]);
+        expect(readJson(path.join(directory, 'orders.json'))).toStrictEqual({
+          ...ordersFile,
+          fields: { id: '' },
+        });
+        expect(readJson(path.join(directory, 'customers.json'))).toStrictEqual({
+          collection: 'customers',
+          description: '',
+          fields: { email: '' },
+          actions: {},
+          workflows: {},
+        });
+      });
+    });
+
+    it('keeps what it left out of the files apart in the pull state', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        await runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--todo'],
+          api: todoApi(),
+          std: [{ out: 'pulled' }],
+        });
+
+        const { 'field/status': statusPulled, ...ordersTodoPulled } = ordersPulled;
+        expect(readJson(path.join(directory, '.pull-state.json'))).toStrictEqual({
+          projectId: 2,
+          collections: {
+            orders: ordersTodoPulled,
+            customers: {
+              collection: { versionId: null, text: '' },
+              'field/email': { versionId: null, text: '' },
+            },
+          },
+          omitted: { orders: { 'field/status': statusPulled } },
+        });
+      });
+    });
+
+    it('removes the file of a collection described since the previous pull', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        fs.writeFileSync(
+          path.join(directory, 'cards.json'),
+          JSON.stringify({
+            collection: 'cards',
+            description: '',
+            fields: { number: '' },
+            actions: {},
+            workflows: {},
+          }),
+        );
+        fs.writeFileSync(
+          path.join(directory, '.pull-state.json'),
+          JSON.stringify({
+            projectId: 2,
+            collections: {
+              cards: {
+                collection: { versionId: null, text: '' },
+                'field/number': { versionId: null, text: '' },
+              },
+            },
+          }),
+        );
+
+        await runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--todo'],
+          api: todoApi(),
+          std: [{ out: 'pulled' }],
+        });
+
+        expect(fs.existsSync(path.join(directory, 'cards.json'))).toBe(false);
+      });
+    });
+  });
+
+  describe('when --collection is given', () => {
+    const threeCollectionsApi = names => [
+      () => getEnvironmentListValid(),
+      () =>
+        serverApi()
+          .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+          .reply(200, {
+            roles: null,
+            collections: [{ name: 'orders' }, { name: 'customers' }, { name: 'cards' }],
+          }),
+      ...names.map(
+        name => () =>
+          serverApi()
+            .get(`${SEMANTIC_LAYER_PATH}/collections/${name}`)
+            .reply(200, name === 'orders' ? ordersLayer : customersLayer),
+      ),
+    ];
+
+    it('writes only the collections it names', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        await runPull(directory, {
+          commandArgs: [
+            '-p',
+            '2',
+            '--dir',
+            directory,
+            '--collection',
+            'orders',
+            '--collection',
+            'customers',
+          ],
+          api: threeCollectionsApi(['orders', 'customers']),
+          std: [{ out: `2 collections pulled from name2 into ${directory}.` }],
+        });
+
+        expect(fs.readdirSync(directory).sort()).toStrictEqual([
+          '.pull-state.json',
+          'customers.json',
+          'orders.json',
+        ]);
+      });
+    });
+
+    it('leaves the files of the other collections and their pull state as they are', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        const customersPulled = {
+          collection: { versionId: null, text: '' },
+          'field/email': { versionId: null, text: '' },
+        };
+        const editedCustomers = JSON.stringify({
+          collection: 'customers',
+          description: 'Edited locally',
+          fields: { email: '' },
+          actions: {},
+          workflows: {},
+        });
+        fs.writeFileSync(path.join(directory, 'customers.json'), editedCustomers);
+        fs.writeFileSync(
+          path.join(directory, '.pull-state.json'),
+          JSON.stringify({ projectId: 2, collections: { customers: customersPulled } }),
+        );
+
+        await runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--collection', 'orders'],
+          api: threeCollectionsApi(['orders']),
+          std: [{ out: '1 collections pulled' }],
+        });
+
+        expect(fs.readFileSync(path.join(directory, 'customers.json'), 'utf8')).toBe(
+          editedCustomers,
+        );
+        expect(readJson(path.join(directory, '.pull-state.json'))).toStrictEqual({
+          projectId: 2,
+          collections: { customers: customersPulled, orders: ordersPulled },
+        });
+      });
+    });
+
+    it('writes nothing for a collection the coverage does not list, suggests one and exits 1', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        await runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--collection', 'ordrs'],
+          api: threeCollectionsApi([]),
+          std: [
+            {
+              err: '× Unknown collection "ordrs", or your role cannot reach it. Did you mean "orders"?',
+            },
+          ],
+          exitCode: 1,
+        });
+
+        expect(fs.readdirSync(directory)).toStrictEqual([]);
+      });
+    });
+
+    it('writes nothing for a collection whose name cannot be a file name and exits 1', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        await runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--collection', 'orders/archive'],
+          api: [
+            () => getEnvironmentListValid(),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .reply(200, { roles: null, collections: [{ name: 'orders/archive' }] }),
+          ],
+          std: [
+            {
+              err: '× Collection "orders/archive" cannot be pulled, as its name cannot be a file name.',
+            },
+          ],
+          exitCode: 1,
+        });
+
+        expect(fs.readdirSync(directory)).toStrictEqual([]);
+      });
+    });
+  });
 });

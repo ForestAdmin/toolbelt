@@ -1,4 +1,8 @@
-import type { SemanticLayerCollection, SemanticLayerDescription } from './semantic-layer-manager';
+import type {
+  CollectionCoverage,
+  SemanticLayerCollection,
+  SemanticLayerDescription,
+} from './semantic-layer-manager';
 
 import {
   existsSync,
@@ -33,9 +37,19 @@ export type CollectionFile = {
 
 type PulledDescription = { versionId: number | null; text: string };
 
+type PulledDescriptions = Record<string, PulledDescription>;
+
 export type PullState = {
   projectId: number;
-  collections: Record<string, Record<string, PulledDescription>>;
+  collections: Record<string, PulledDescriptions>;
+  // Kept apart from `collections`, which older CLIs read as the file's content.
+  omitted?: Record<string, PulledDescriptions>;
+};
+
+export type PulledCollection = {
+  name: string;
+  layer: SemanticLayerCollection;
+  isWritten?: (key: string) => boolean;
 };
 
 export type ElementType = 'collection' | 'field' | 'action' | 'workflow';
@@ -115,6 +129,45 @@ export function fileElements(file: CollectionFile): Array<{ element: Element; te
       text: workflow.description,
     })),
   ];
+}
+
+export function isLeftToDo(coverage: CollectionCoverage): (key: string) => boolean {
+  const isToDo = ({ status }: { status: string }) => status === 'todo';
+  const keys = new Set([
+    ...coverage.fields
+      .filter(isToDo)
+      .map(({ name }) => toElement(coverage.name, 'field', name).key),
+    ...coverage.actions
+      .filter(isToDo)
+      .map(({ name }) => toElement(coverage.name, 'action', name).key),
+    ...coverage.workflows
+      .filter(isToDo)
+      .map(({ id }) => toElement(coverage.name, 'workflow', id).key),
+  ]);
+
+  return key => keys.has(key);
+}
+
+function keepWritten(
+  collection: string,
+  layer: SemanticLayerCollection,
+  isWritten: (key: string) => boolean,
+): SemanticLayerCollection {
+  const keep = (type: ElementType, descriptions: Record<string, SemanticLayerDescription>) =>
+    Object.fromEntries(
+      Object.entries(descriptions).filter(([name]) =>
+        isWritten(toElement(collection, type, name).key),
+      ),
+    );
+
+  return {
+    collection: layer.collection,
+    fields: keep('field', layer.fields),
+    actions: keep('action', layer.actions),
+    workflows: layer.workflows.filter(({ id }) =>
+      isWritten(toElement(collection, 'workflow', id).key),
+    ),
+  };
 }
 
 function toCollectionFile(collection: string, layer: SemanticLayerCollection): CollectionFile {
@@ -227,7 +280,11 @@ export function readPullState(directory: string): PullState | null {
   }
 
   // Collection names come from the server: `constructor` must not resolve on the prototype.
-  return { ...state, collections: Object.assign(Object.create(null), state.collections) };
+  return {
+    ...state,
+    collections: Object.assign(Object.create(null), state.collections),
+    ...(state.omitted && { omitted: Object.assign(Object.create(null), state.omitted) }),
+  };
 }
 
 export function findLinkedFiles(directory: string, pulledNames: string[]): string[] {
@@ -250,35 +307,34 @@ function elementOfKey(collection: string, key: string): Element {
 
 export function findLocalChanges(
   file: CollectionFile,
-  pulled: PullState['collections'][string],
+  pulled: PulledDescriptions,
+  omitted: PulledDescriptions = {},
 ): Element[] {
   const local = new Map(fileElements(file).map(entry => [entry.element.key, entry]));
 
   return [...new Set([...local.keys(), ...Object.keys(pulled)])]
-    .filter(key => (local.get(key)?.text ?? '') !== (pulled[key]?.text ?? ''))
+    .filter(key => (local.get(key)?.text ?? '') !== ((pulled[key] ?? omitted[key])?.text ?? ''))
     .map(key => local.get(key)?.element ?? elementOfKey(file.collection, key));
 }
 
 export function hasLocalChanges(
   directory: string,
   previousState: PullState | null,
-  pulledNames: string[],
+  replacedNames: string[],
 ): boolean {
   // A case-insensitive filesystem writes "Orders.json" over "orders.json", and HFS+ lists names in NFD.
   const comparable = (name: string) => name.toLowerCase().normalize('NFC');
-  const replacedNames = new Set(
-    [...pulledNames, ...Object.keys(previousState?.collections ?? {})].map(comparable),
-  );
+  const comparableReplacedNames = new Set(replacedNames.map(comparable));
 
   return readCollectionFiles(directory).some(({ collection, raw }) => {
-    if (!replacedNames.has(comparable(collection))) return false;
+    if (!comparableReplacedNames.has(comparable(collection))) return false;
 
     const pulled = previousState?.collections[collection];
     if (!pulled) return true;
 
     const { file } = parseCollectionFile(collection, raw);
 
-    return !file || findLocalChanges(file, pulled).length > 0;
+    return !file || findLocalChanges(file, pulled, previousState.omitted?.[collection]).length > 0;
   });
 }
 
@@ -293,40 +349,57 @@ export function recordPushed(
 ): void {
   if (!state.collections[element.collection]) state.collections[element.collection] = {};
   state.collections[element.collection][element.key] = toPulledDescription(description);
+  delete state.omitted?.[element.collection]?.[element.key];
 }
 
 export function writePullState(directory: string, state: PullState): void {
   writeFileSync(path.join(directory, PULL_STATE_FILE), `${JSON.stringify(state, null, 2)}\n`);
 }
 
+function toPulledDescriptions(
+  entries: Array<{ element: Element; description: SemanticLayerDescription }>,
+): PulledDescriptions {
+  return Object.fromEntries(
+    entries.map(({ element, description }) => [element.key, toPulledDescription(description)]),
+  );
+}
+
 export function writePull(
   directory: string,
   projectId: number,
-  collections: Array<{ name: string; layer: SemanticLayerCollection }>,
+  collections: PulledCollection[],
   previousState: PullState | null,
+  keptNames: string[],
 ): void {
   mkdirSync(directory, { recursive: true });
 
   const pulledNames = new Set(collections.map(({ name }) => name));
   Object.keys(previousState?.collections ?? {})
-    .filter(name => !pulledNames.has(name) && isPlainFileName(name))
+    .filter(name => !pulledNames.has(name) && !keptNames.includes(name) && isPlainFileName(name))
     .map(name => path.join(directory, `${name}.json`))
     .filter(filePath => existsSync(filePath))
     .forEach(filePath => unlinkSync(filePath));
 
   const state: PullState = { projectId, collections: Object.create(null) };
-  collections.forEach(({ name, layer }) => {
-    writeFileSync(
-      path.join(directory, `${name}.json`),
-      `${JSON.stringify(toCollectionFile(name, layer), null, 2)}\n`,
-    );
-    state.collections[name] = Object.fromEntries(
-      serverElements(name, layer).map(({ element, description }) => [
-        element.key,
-        toPulledDescription(description),
-      ]),
-    );
+  const omitted: PullState['omitted'] = Object.create(null);
+  keptNames.forEach(name => {
+    state.collections[name] = previousState.collections[name];
+    if (previousState.omitted?.[name]) omitted[name] = previousState.omitted[name];
   });
 
-  writePullState(directory, state);
+  collections.forEach(({ name, layer, isWritten = () => true }) => {
+    const written = keepWritten(name, layer, isWritten);
+    writeFileSync(
+      path.join(directory, `${name}.json`),
+      `${JSON.stringify(toCollectionFile(name, written), null, 2)}\n`,
+    );
+    state.collections[name] = toPulledDescriptions(serverElements(name, written));
+
+    const left = serverElements(name, layer).filter(
+      ({ element }) => element.type !== 'collection' && !isWritten(element.key),
+    );
+    if (left.length) omitted[name] = toPulledDescriptions(left);
+  });
+
+  writePullState(directory, Object.keys(omitted).length ? { ...state, omitted } : state);
 }

@@ -183,6 +183,12 @@ export default abstract class AbstractSemanticLayerCommand extends AbstractAuthe
       return report;
     }
 
-    return compareWithForest(fileName, file, layer, state.collections[collection] ?? {});
+    return compareWithForest(
+      fileName,
+      file,
+      layer,
+      state.collections[collection] ?? {},
+      state.omitted?.[collection] ?? {},
+    );
   }
 }

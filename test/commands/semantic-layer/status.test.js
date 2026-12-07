@@ -9,7 +9,8 @@ const { getEnvironmentListValid } = require('../../fixtures/api');
 const { testEnvWithoutSecret } = require('../../fixtures/env');
 
 const PRODUCTION_ID = 4;
-const COLLECTIONS_PATH = `/api/environments/${PRODUCTION_ID}/semantic-layer/collections`;
+const SEMANTIC_LAYER_PATH = `/api/environments/${PRODUCTION_ID}/semantic-layer`;
+const COLLECTIONS_PATH = `${SEMANTIC_LAYER_PATH}/collections`;
 
 const WORKFLOW_ID = '0b7f1e8e-5d1c-4a5e-9a39-3f2f1f0c2a11';
 
@@ -81,7 +82,60 @@ const pullState = {
   },
 };
 
+const count = (describedCount, total) => ({ described: describedCount, total });
+
+const ordersCoverage = {
+  name: 'orders',
+  status: 'partial',
+  counts: {
+    collection: count(1, 1),
+    fields: count(1, 2),
+    actions: count(0, 1),
+    workflows: count(0, 1),
+  },
+  fields: [
+    { name: 'id', status: 'todo' },
+    { name: 'status', status: 'described' },
+  ],
+  actions: [{ name: 'Release transfer', status: 'todo' }],
+  workflows: [{ id: WORKFLOW_ID, name: 'KYC review', status: 'todo' }],
+};
+
+const customersCoverage = {
+  name: 'customers',
+  status: 'todo',
+  counts: {
+    collection: count(0, 1),
+    fields: count(0, 1),
+    actions: count(0, 0),
+    workflows: count(0, 0),
+  },
+  fields: [{ name: 'email', status: 'todo' }],
+  actions: [],
+  workflows: [],
+};
+
+const cardsCoverage = {
+  name: 'cards',
+  status: 'described',
+  counts: {
+    collection: count(1, 1),
+    fields: count(1, 1),
+    actions: count(0, 0),
+    workflows: count(0, 0),
+  },
+  fields: [{ name: 'number', status: 'described' }],
+  actions: [],
+  workflows: [],
+};
+
 const serverApi = () => nock('http://localhost:3001');
+
+const coverageApi = (collections = [ordersCoverage, customersCoverage, cardsCoverage]) =>
+  serverApi()
+    .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+    .matchHeader('forest-project-id', '2')
+    .reply(200, { roles: null, canWriteDescriptions: true, collections });
 
 const statusApi = ({ orders = ordersLayer, customers = customersLayer } = {}) => [
   () => getEnvironmentListValid(),
@@ -91,11 +145,13 @@ const statusApi = ({ orders = ordersLayer, customers = customersLayer } = {}) =>
       .matchHeader('forest-project-id', '2')
       .reply(200, orders),
   () => serverApi().get(`${COLLECTIONS_PATH}/customers`).reply(200, customers),
+  () => coverageApi(),
 ];
 
 const ordersOnlyApi = () => [
   () => getEnvironmentListValid(),
   () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, ordersLayer),
+  () => coverageApi(),
 ];
 
 const inTemporaryDirectory = async run => {
@@ -142,6 +198,13 @@ describe('semantic-layer:status', () => {
                 '',
                 'Local changes',
                 '  None.',
+                '',
+                'Left to do',
+                '  orders: Partly described, 1 of 2 fields described',
+                '    action Release transfer',
+                `    workflow KYC review (${WORKFLOW_ID})`,
+                '  customers: To do, 0 of 1 fields described',
+                '    description',
               ].join('\n'),
             },
           ],
@@ -291,7 +354,7 @@ describe('semantic-layer:status', () => {
   });
 
   describe('when --json is given', () => {
-    it('prints the three sections', () =>
+    it('prints the four sections', () =>
       inTemporaryDirectory(directory => {
         writeFiles(directory, { customers: { ...customersFile, description: 'People who buy' } });
 
@@ -314,6 +377,25 @@ describe('semantic-layer:status', () => {
                   },
                 ],
                 localChanges: [{ collection: 'customers', type: 'collection', name: 'customers' }],
+                leftToDo: [
+                  {
+                    collection: 'orders',
+                    status: 'partial',
+                    fields: { described: 1, total: 2 },
+                    todo: {
+                      description: false,
+                      fields: ['id'],
+                      actions: ['Release transfer'],
+                      workflows: [{ id: WORKFLOW_ID, name: 'KYC review' }],
+                    },
+                  },
+                  {
+                    collection: 'customers',
+                    status: 'todo',
+                    fields: { described: 0, total: 1 },
+                    todo: { description: true, fields: ['email'], actions: [], workflows: [] },
+                  },
+                ],
               },
             },
           ],
@@ -394,6 +476,7 @@ describe('semantic-layer:status', () => {
               serverApi()
                 .get(`${COLLECTIONS_PATH}/customers`)
                 .reply(404, { errors: [{ status: 404, detail: 'Collection not found' }] }),
+            () => coverageApi(),
           ],
           std: [
             { out: 'customers.json: unknown collection, or your role cannot reach it.' },
@@ -443,6 +526,131 @@ describe('semantic-layer:status', () => {
             },
           ],
           exitCode: 1,
+        });
+      }));
+  });
+
+  describe('when a collection has 9 of its 12 fields described', () => {
+    it('lists it under "Left to do" with "9 of 12 fields described"', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          api: [
+            () => getEnvironmentListValid(),
+            () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, ordersLayer),
+            () => serverApi().get(`${COLLECTIONS_PATH}/customers`).reply(200, customersLayer),
+            () =>
+              coverageApi([
+                {
+                  ...ordersCoverage,
+                  counts: { ...ordersCoverage.counts, fields: count(9, 12) },
+                  actions: [],
+                  workflows: [],
+                },
+              ]),
+          ],
+          std: [
+            {
+              out: ['Left to do', '  orders: Partly described, 9 of 12 fields described'].join(
+                '\n',
+              ),
+            },
+          ],
+        });
+      }));
+  });
+
+  describe('when every collection is described', () => {
+    it('lists none under "Left to do"', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          api: [
+            () => getEnvironmentListValid(),
+            () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, ordersLayer),
+            () => serverApi().get(`${COLLECTIONS_PATH}/customers`).reply(200, customersLayer),
+            () => coverageApi([cardsCoverage]),
+          ],
+          std: [{ out: ['Left to do', '  None.'].join('\n') }, { not: 'cards' }],
+        });
+      }));
+  });
+
+  describe('when the pull left out elements that have a description', () => {
+    const todoOrdersFile = {
+      ...ordersFile,
+      fields: { id: '' },
+    };
+    const todoPullState = {
+      projectId: 2,
+      collections: {
+        orders: Object.fromEntries(
+          Object.entries(pullState.collections.orders).filter(([key]) => key !== 'field/status'),
+        ),
+      },
+      omitted: { orders: { 'field/status': { versionId: 11, text: 'Order state' } } },
+    };
+    const writeTodoPull = directory => {
+      fs.writeFileSync(path.join(directory, 'orders.json'), JSON.stringify(todoOrdersFile));
+      fs.writeFileSync(path.join(directory, '.pull-state.json'), JSON.stringify(todoPullState));
+    };
+
+    it('reads them neither as emptied nor as local changes', () =>
+      inTemporaryDirectory(directory => {
+        writeTodoPull(directory);
+
+        return runStatus(directory, {
+          api: ordersOnlyApi(),
+          std: [
+            { out: ['Problems', '  None.'].join('\n') },
+            { out: ['Local changes', '  None.'].join('\n') },
+          ],
+        });
+      }));
+
+    it('lists one changed in Forest since the pull', () =>
+      inTemporaryDirectory(directory => {
+        writeTodoPull(directory);
+
+        return runStatus(directory, {
+          api: [
+            () => getEnvironmentListValid(),
+            () =>
+              serverApi()
+                .get(`${COLLECTIONS_PATH}/orders`)
+                .reply(200, {
+                  ...ordersLayer,
+                  fields: {
+                    ...ordersLayer.fields,
+                    status: described('Shipping state', 12, bob, '2026-12-01T09:30:00.000Z'),
+                  },
+                }),
+            () => coverageApi(),
+          ],
+          std: [
+            {
+              out: [
+                'Changed in Forest since your pull',
+                '  orders › field status, by Bob Other on 2026-12-01 09:30 UTC',
+              ].join('\n'),
+            },
+          ],
+        });
+      }));
+
+    it('compares one written back into the file with the text Forest had at the pull', () =>
+      inTemporaryDirectory(directory => {
+        writeTodoPull(directory);
+        fs.writeFileSync(
+          path.join(directory, 'orders.json'),
+          JSON.stringify({ ...todoOrdersFile, fields: { id: '', status: 'Order state' } }),
+        );
+
+        return runStatus(directory, {
+          api: ordersOnlyApi(),
+          std: [{ out: ['Local changes', '  None.'].join('\n') }],
         });
       }));
   });
