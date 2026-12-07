@@ -4,16 +4,20 @@ import type { CollectionCoverage } from '../../services/semantic-layer-manager';
 import type { Config } from '@oclif/core';
 
 import { Flags } from '@oclif/core';
+import path from 'path';
 
 import AbstractSemanticLayerCommand from '../../abstract-semantic-layer-command';
 import {
   DEFAULT_DIRECTORY,
+  PULL_STATE_FILE,
   closestName,
   findLinkedFiles,
   hasLocalChanges,
   isCollectionLeftToDo,
   isLeftToDo,
   isPlainFileName,
+  namesReplacedByPull,
+  readCollectionFiles,
   readPullState,
   writePull,
 } from '../../services/semantic-layer-files';
@@ -88,7 +92,6 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     );
 
     const pulledNames = collections.map(({ name }) => name);
-    const previousNames = Object.keys(previousState?.collections ?? {});
     const keptNames = namesKeptFrom(previousState, projectId, flags.collection);
     const linkedFiles = findLinkedFiles(flags.dir, pulledNames);
     if (linkedFiles.length) {
@@ -100,9 +103,7 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
       this.exit(1);
     }
 
-    const replacedNames = [...pulledNames, ...previousNames].filter(
-      name => !keptNames.includes(name),
-    );
+    const replacedNames = namesReplacedByPull(previousState, pulledNames, keptNames);
     if (!flags.yes && hasLocalChanges(flags.dir, previousState, replacedNames)) {
       if (!interactive) {
         this.logger.error(
@@ -159,8 +160,9 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
   }
 
   private readPreviousState(directory: string, requestedNames?: string[]): PullState | null {
+    let previousState: PullState | null;
     try {
-      return readPullState(directory);
+      previousState = readPullState(directory);
     } catch (error) {
       if (requestedNames) {
         this.logger.error(
@@ -181,6 +183,24 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
 
       return null;
     }
+
+    // Without a pull state, a partial pull records only the requested collections, so every
+    // text in the files of the others would then read as a local change.
+    if (
+      !previousState &&
+      requestedNames &&
+      readCollectionFiles(directory).some(({ collection }) => !requestedNames.includes(collection))
+    ) {
+      this.logger.error(
+        `${path.join(
+          directory,
+          PULL_STATE_FILE,
+        )} is missing. Pull every collection, without --collection, to write it again.`,
+      );
+      this.exit(1);
+    }
+
+    return previousState;
   }
 
   private async readCollections(

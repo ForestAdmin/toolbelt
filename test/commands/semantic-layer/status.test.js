@@ -597,7 +597,7 @@ describe('semantic-layer:status', () => {
       fs.writeFileSync(path.join(directory, '.pull-state.json'), JSON.stringify(todoPullState));
     };
 
-    it('reads them neither as emptied nor as local changes', () =>
+    it('reads them neither as emptied, nor as local changes, nor as changed in Forest', () =>
       inTemporaryDirectory(directory => {
         writeTodoPull(directory);
 

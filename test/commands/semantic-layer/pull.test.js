@@ -1007,6 +1007,32 @@ describe('semantic-layer:pull', () => {
       });
     });
 
+    it('without a pull state beside the files of other collections, calls no API, writes nothing and exits 1', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        fs.writeFileSync(
+          path.join(directory, 'customers.json'),
+          JSON.stringify({ collection: 'customers' }),
+        );
+
+        await runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--yes', '--collection', 'orders'],
+          std: [
+            {
+              err: `× ${path.join(
+                directory,
+                '.pull-state.json',
+              )} is missing. Pull every collection, without --collection, to write it again.`,
+            },
+          ],
+          exitCode: 1,
+        });
+
+        expect(fs.readdirSync(directory)).toStrictEqual(['customers.json']);
+      });
+    });
+
     it('without --yes, keeps unpushed edits to a requested collection and exits 1', async () => {
       expect.hasAssertions();
 

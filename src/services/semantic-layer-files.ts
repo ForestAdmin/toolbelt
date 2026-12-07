@@ -21,7 +21,7 @@ export const DEFAULT_DIRECTORY = 'forest-semantic-layer';
 
 export const MAX_DESCRIPTION_LENGTH = 2000;
 
-const PULL_STATE_FILE = '.pull-state.json';
+export const PULL_STATE_FILE = '.pull-state.json';
 
 const FILE_KEYS = ['collection', 'description', 'fields', 'actions', 'workflows'];
 
@@ -343,6 +343,16 @@ export function findLocalChanges(
     .map(key => local.get(key)?.element ?? elementOfKey(file.collection, key));
 }
 
+export function namesReplacedByPull(
+  previousState: PullState | null,
+  pulledNames: string[],
+  keptNames: string[],
+): string[] {
+  return [...new Set([...pulledNames, ...Object.keys(previousState?.collections ?? {})])].filter(
+    name => !keptNames.includes(name),
+  );
+}
+
 export function hasLocalChanges(
   directory: string,
   previousState: PullState | null,
@@ -399,9 +409,9 @@ export function writePull(
 ): void {
   mkdirSync(directory, { recursive: true });
 
-  const pulledNames = new Set(collections.map(({ name }) => name));
-  Object.keys(previousState?.collections ?? {})
-    .filter(name => !pulledNames.has(name) && !keptNames.includes(name) && isPlainFileName(name))
+  const pulledNames = collections.map(({ name }) => name);
+  namesReplacedByPull(previousState, pulledNames, keptNames)
+    .filter(name => !pulledNames.includes(name) && isPlainFileName(name))
     .map(name => path.join(directory, `${name}.json`))
     .filter(filePath => existsSync(filePath))
     .forEach(filePath => unlinkSync(filePath));
