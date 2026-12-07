@@ -221,7 +221,16 @@ describe('semantic-layer:pull', () => {
         runPull(directory, {
           commandArgs: ['-p', '2', '--dir', directory, '--json'],
           api: pullApi(),
-          std: [{ out: { directory, collections: ['orders', 'customers'], skipped: [] } }],
+          std: [
+            {
+              out: {
+                directory,
+                collections: ['orders', 'customers'],
+                skipped: [],
+                described: [],
+              },
+            },
+          ],
         }),
       ));
   });
@@ -943,10 +952,15 @@ describe('semantic-layer:pull', () => {
           actions: {},
           workflows: {},
         });
+        const customersOmitted = { 'field/phone': { versionId: 30, text: 'Phone number' } };
         fs.writeFileSync(path.join(directory, 'customers.json'), editedCustomers);
         fs.writeFileSync(
           path.join(directory, '.pull-state.json'),
-          JSON.stringify({ projectId: 2, collections: { customers: customersPulled } }),
+          JSON.stringify({
+            projectId: 2,
+            collections: { customers: customersPulled },
+            omitted: { customers: customersOmitted },
+          }),
         );
 
         await runPull(directory, {
@@ -961,9 +975,72 @@ describe('semantic-layer:pull', () => {
         expect(readJson(path.join(directory, '.pull-state.json'))).toStrictEqual({
           projectId: 2,
           collections: { customers: customersPulled, orders: ordersPulled },
+          omitted: { customers: customersOmitted },
         });
       });
     });
+
+    it('removes the files of another project pulled into the folder before', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writePreviousPull(directory, JSON.stringify(ordersFile));
+
+        await runPull(directory, {
+          commandArgs: ['-p', '3', '--dir', directory, '--collection', 'customers'],
+          api: [
+            () => getEnvironmentListValid(3),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .matchHeader('forest-project-id', '3')
+                .reply(200, { roles: null, collections: [{ name: 'customers' }] }),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/collections/customers`)
+                .reply(200, customersLayer),
+          ],
+          std: [{ out: '1 collections pulled' }],
+        });
+
+        expect(fs.readdirSync(directory).sort()).toStrictEqual([
+          '.pull-state.json',
+          'customers.json',
+        ]);
+        expect(readJson(path.join(directory, '.pull-state.json'))).toMatchObject({
+          projectId: 3,
+          collections: { customers: expect.any(Object) },
+        });
+        const state = readJson(path.join(directory, '.pull-state.json'));
+        expect(state.collections.orders).toBeUndefined();
+      });
+    });
+
+    it('with --todo, names a requested collection already described', () =>
+      inTemporaryDirectory(directory =>
+        runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--todo', '--collection', 'cards', '--json'],
+          api: [
+            () => getEnvironmentListValid(),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .reply(200, {
+                  roles: null,
+                  collections: [
+                    {
+                      name: 'cards',
+                      status: 'described',
+                      fields: [{ name: 'number', status: 'described' }],
+                      actions: [],
+                      workflows: [],
+                    },
+                  ],
+                }),
+          ],
+          std: [{ out: { directory, collections: [], skipped: [], described: ['cards'] } }],
+        }),
+      ));
 
     it('writes nothing for a collection the coverage does not list, suggests one and exits 1', async () => {
       expect.hasAssertions();

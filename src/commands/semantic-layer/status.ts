@@ -4,24 +4,22 @@ import { Flags } from '@oclif/core';
 
 import AbstractSemanticLayerCommand from '../../abstract-semantic-layer-command';
 import { describeChange, toJsonElement } from '../../services/semantic-layer-check';
-import { DEFAULT_DIRECTORY } from '../../services/semantic-layer-files';
+import {
+  DEFAULT_DIRECTORY,
+  elementsLeftToDo,
+  isCollectionLeftToDo,
+} from '../../services/semantic-layer-files';
 
 const STATUS_LABELS = { todo: 'To do', partial: 'Partly described' };
 
-function toLeftToDo({ name, status, counts, fields, actions, workflows }: CollectionCoverage) {
-  const isToDo = (element: { status: string }) => element.status === 'todo';
-
+function toLeftToDo(coverage: CollectionCoverage) {
   return {
-    collection: name,
-    status,
-    fields: counts.fields,
+    collection: coverage.name,
+    status: coverage.status,
+    fields: coverage.counts.fields,
     todo: {
-      description: counts.collection.described === 0,
-      fields: fields.filter(isToDo).map(field => field.name),
-      actions: actions.filter(isToDo).map(action => action.name),
-      workflows: workflows
-        .filter(isToDo)
-        .map(workflow => ({ id: workflow.id, name: workflow.name })),
+      description: coverage.counts.collection.described === 0,
+      ...elementsLeftToDo(coverage),
     },
   };
 }
@@ -65,9 +63,7 @@ export default class SemanticLayerStatusCommand extends AbstractSemanticLayerCom
       this.failOnApiError(error, 'The production environment was removed: run the command again.');
     }
 
-    const leftToDo = coverage
-      .filter(collectionCoverage => collectionCoverage.status !== 'described')
-      .map(toLeftToDo);
+    const leftToDo = coverage.filter(isCollectionLeftToDo).map(toLeftToDo);
 
     if (flags.json) {
       this.log(

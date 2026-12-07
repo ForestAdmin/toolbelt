@@ -131,18 +131,26 @@ export function fileElements(file: CollectionFile): Array<{ element: Element; te
   ];
 }
 
-export function isLeftToDo(coverage: CollectionCoverage): (key: string) => boolean {
+export function isCollectionLeftToDo({ status }: CollectionCoverage): boolean {
+  return status !== 'described';
+}
+
+export function elementsLeftToDo({ fields, actions, workflows }: CollectionCoverage) {
   const isToDo = ({ status }: { status: string }) => status === 'todo';
+
+  return {
+    fields: fields.filter(isToDo).map(({ name }) => name),
+    actions: actions.filter(isToDo).map(({ name }) => name),
+    workflows: workflows.filter(isToDo).map(({ id, name }) => ({ id, name })),
+  };
+}
+
+export function isLeftToDo(coverage: CollectionCoverage): (key: string) => boolean {
+  const { fields, actions, workflows } = elementsLeftToDo(coverage);
   const keys = new Set([
-    ...coverage.fields
-      .filter(isToDo)
-      .map(({ name }) => toElement(coverage.name, 'field', name).key),
-    ...coverage.actions
-      .filter(isToDo)
-      .map(({ name }) => toElement(coverage.name, 'action', name).key),
-    ...coverage.workflows
-      .filter(isToDo)
-      .map(({ id }) => toElement(coverage.name, 'workflow', id).key),
+    ...fields.map(name => toElement(coverage.name, 'field', name).key),
+    ...actions.map(name => toElement(coverage.name, 'action', name).key),
+    ...workflows.map(({ id }) => toElement(coverage.name, 'workflow', id).key),
   ]);
 
   return key => keys.has(key);
@@ -305,6 +313,14 @@ function elementOfKey(collection: string, key: string): Element {
   return toElement(collection, key.slice(0, separator) as ElementType, key.slice(separator + 1));
 }
 
+export function baselineOf(
+  pulled: PulledDescriptions,
+  omitted: PulledDescriptions,
+  key: string,
+): PulledDescription | undefined {
+  return pulled[key] ?? omitted[key];
+}
+
 export function findLocalChanges(
   file: CollectionFile,
   pulled: PulledDescriptions,
@@ -313,7 +329,7 @@ export function findLocalChanges(
   const local = new Map(fileElements(file).map(entry => [entry.element.key, entry]));
 
   return [...new Set([...local.keys(), ...Object.keys(pulled)])]
-    .filter(key => (local.get(key)?.text ?? '') !== ((pulled[key] ?? omitted[key])?.text ?? ''))
+    .filter(key => (local.get(key)?.text ?? '') !== (baselineOf(pulled, omitted, key)?.text ?? ''))
     .map(key => local.get(key)?.element ?? elementOfKey(file.collection, key));
 }
 

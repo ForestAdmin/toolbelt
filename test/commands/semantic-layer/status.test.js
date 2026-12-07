@@ -654,4 +654,25 @@ describe('semantic-layer:status', () => {
         });
       }));
   });
+
+  describe('when the coverage call fails', () => {
+    it('names the error and exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          api: [
+            () => getEnvironmentListValid(),
+            () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, ordersLayer),
+            () => serverApi().get(`${COLLECTIONS_PATH}/customers`).reply(200, customersLayer),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .reply(500, { errors: [{ status: 500, detail: 'Coverage unavailable' }] }),
+          ],
+          std: [{ err: '× Coverage unavailable (HTTP 500)' }],
+          exitCode: 1,
+        });
+      }));
+  });
 });

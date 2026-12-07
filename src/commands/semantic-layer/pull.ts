@@ -11,6 +11,7 @@ import {
   closestName,
   findLinkedFiles,
   hasLocalChanges,
+  isCollectionLeftToDo,
   isLeftToDo,
   isPlainFileName,
   readPullState,
@@ -93,7 +94,10 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     const { manager, productionName, projectId } = await this.connectToProduction(
       requestedProjectId,
     );
-    const { collections, skippedNames } = await this.readCollections(manager, flags);
+    const { collections, skippedNames, describedNames } = await this.readCollections(
+      manager,
+      flags,
+    );
 
     const pulledNames = collections.map(({ name }) => name);
     const previousNames = Object.keys(previousState?.collections ?? {});
@@ -138,7 +142,12 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     if (flags.json) {
       this.log(
         JSON.stringify(
-          { directory: flags.dir, collections: pulledNames, skipped: skippedNames },
+          {
+            directory: flags.dir,
+            collections: pulledNames,
+            skipped: skippedNames,
+            described: describedNames,
+          },
           null,
           2,
         ),
@@ -156,12 +165,19 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
         `Not pulled, as their names cannot be file names: ${skippedNames.join(', ')}.`,
       );
     }
+    if (describedNames.length) {
+      this.logger.info(`Not pulled, as fully described: ${describedNames.join(', ')}.`);
+    }
   }
 
   private async readCollections(
     manager: SemanticLayerManager,
     { todo, collection: requestedNames }: { todo: boolean; collection?: string[] },
-  ): Promise<{ collections: PulledCollection[]; skippedNames: string[] }> {
+  ): Promise<{
+    collections: PulledCollection[];
+    skippedNames: string[];
+    describedNames: string[];
+  }> {
     const removedDuringPullMessage =
       'A collection was removed from the production environment during the pull: run the command again.';
     let coverage: CollectionCoverage[];
@@ -174,13 +190,21 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     const inScope = requestedNames
       ? this.findRequestedCollections(coverage, requestedNames)
       : coverage;
+    const isPulled = (collectionCoverage: CollectionCoverage) =>
+      !todo || isCollectionLeftToDo(collectionCoverage);
     try {
       return {
         // Collection names become file names: one that is not a plain file name stays out.
         skippedNames: inScope.map(({ name }) => name).filter(name => !isPlainFileName(name)),
+        describedNames: requestedNames
+          ? inScope
+              .filter(collectionCoverage => !isPulled(collectionCoverage))
+              .map(({ name }) => name)
+          : [],
         collections: await mapInBatches(
           inScope.filter(
-            ({ name, status }) => isPlainFileName(name) && !(todo && status === 'described'),
+            collectionCoverage =>
+              isPlainFileName(collectionCoverage.name) && isPulled(collectionCoverage),
           ),
           async collectionCoverage => ({
             name: collectionCoverage.name,

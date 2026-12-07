@@ -3,6 +3,7 @@ import type { SemanticLayerCollection, SemanticLayerDescription } from './semant
 
 import {
   MAX_DESCRIPTION_LENGTH,
+  baselineOf,
   closestName,
   fileElements,
   findLocalChanges,
@@ -67,7 +68,6 @@ export function compareWithForest(
   omitted: PullState['collections'][string],
 ): Report {
   const report = emptyReport();
-  const pulledOf = (key: string) => pulled[key] ?? omitted[key];
   const current = serverElements(file.collection, layer);
   const currentByKey = new Map(current.map(entry => [entry.element.key, entry]));
 
@@ -112,13 +112,13 @@ export function compareWithForest(
         element,
         description,
         text,
-        pulledVersionId: pulledOf(element.key)?.versionId ?? null,
+        pulledVersionId: baselineOf(pulled, omitted, element.key)?.versionId ?? null,
       });
     });
 
   report.changedInForest = current.filter(
     ({ element, description }) =>
-      description.versionId !== (pulledOf(element.key)?.versionId ?? null),
+      description.versionId !== (baselineOf(pulled, omitted, element.key)?.versionId ?? null),
   );
 
   return report;
