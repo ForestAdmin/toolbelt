@@ -605,6 +605,7 @@ describe('semantic-layer:status', () => {
           api: ordersOnlyApi(),
           std: [
             { out: ['Problems', '  None.'].join('\n') },
+            { out: ['Changed in Forest since your pull', '  None.'].join('\n') },
             { out: ['Local changes', '  None.'].join('\n') },
           ],
         });
@@ -752,6 +753,37 @@ describe('semantic-layer:status', () => {
           std: [
             {
               out: ['Left to do', '  orders: Partly described, 1 of 2 fields described'].join('\n'),
+            },
+          ],
+        });
+      }));
+  });
+  describe('when a local file describes its collection while another collection has no description', () => {
+    it('keeps the other collection\'s description under "Left to do"', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { customers: { ...customersFile, description: 'People who buy' } });
+
+        return runStatus(directory, {
+          api: [
+            () => getEnvironmentListValid(),
+            () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, ordersLayer),
+            () => serverApi().get(`${COLLECTIONS_PATH}/customers`).reply(200, customersLayer),
+            () =>
+              coverageApi([
+                {
+                  ...ordersCoverage,
+                  counts: { ...ordersCoverage.counts, collection: count(0, 1) },
+                },
+                customersCoverage,
+              ]),
+          ],
+          std: [
+            {
+              out: [
+                'Left to do',
+                '  orders: Partly described, 1 of 2 fields described',
+                '    description',
+              ].join('\n'),
             },
           ],
         });

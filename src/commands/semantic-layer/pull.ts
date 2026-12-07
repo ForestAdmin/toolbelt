@@ -71,19 +71,7 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
   protected async runAuthenticated(): Promise<void> {
     const { flags } = await this.parse(SemanticLayerPullCommand);
     const interactive = Boolean(process.stdin.isTTY);
-    let previousState: ReturnType<typeof readPullState>;
-    try {
-      previousState = readPullState(flags.dir);
-    } catch (error) {
-      // Without a baseline every existing file counts as a local change, so nothing is lost.
-      previousState = null;
-      this.logger.warn(
-        `${
-          (error as Error).message
-        } It is ignored: the files of collections removed since your last pull stay in the folder.`,
-        { std: 'err' },
-      );
-    }
+    const previousState = this.readPreviousState(flags.dir, flags.collection);
     const requestedProjectId = flags.projectId ?? previousState?.projectId;
 
     if (!interactive && requestedProjectId === undefined) {
@@ -167,6 +155,31 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     }
     if (describedNames.length) {
       this.logger.info(`Not pulled, as fully described: ${describedNames.join(', ')}.`);
+    }
+  }
+
+  private readPreviousState(directory: string, requestedNames?: string[]): PullState | null {
+    try {
+      return readPullState(directory);
+    } catch (error) {
+      if (requestedNames) {
+        this.logger.error(
+          `${
+            (error as Error).message
+          } Pull every collection, without --collection, to write it again.`,
+        );
+        this.exit(1);
+      }
+
+      // Without a baseline every existing file counts as a local change, so nothing is lost.
+      this.logger.warn(
+        `${
+          (error as Error).message
+        } It is ignored: the files of collections removed since your last pull stay in the folder.`,
+        { std: 'err' },
+      );
+
+      return null;
     }
   }
 

@@ -407,6 +407,33 @@ describe('semantic-layer:pull', () => {
       });
     });
 
+    it('with --collection, calls no API, writes nothing and exits 1', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        fs.writeFileSync(path.join(directory, 'orders.json'), editedOrders);
+        fs.writeFileSync(path.join(directory, '.pull-state.json'), '<<<<<<< HEAD');
+
+        await runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--yes', '--collection', 'orders'],
+          std: [
+            {
+              err: `× ${path.join(
+                directory,
+                '.pull-state.json',
+              )} is not valid JSON. Pull every collection, without --collection, to write it again.`,
+            },
+          ],
+          exitCode: 1,
+        });
+
+        expect(fs.readFileSync(path.join(directory, 'orders.json'), 'utf8')).toBe(editedOrders);
+        expect(fs.readFileSync(path.join(directory, '.pull-state.json'), 'utf8')).toBe(
+          '<<<<<<< HEAD',
+        );
+      });
+    });
+
     it('without --yes, keeps the existing files and exits 1', async () => {
       expect.hasAssertions();
 
@@ -977,6 +1004,25 @@ describe('semantic-layer:pull', () => {
           collections: { customers: customersPulled, orders: ordersPulled },
           omitted: { customers: customersOmitted },
         });
+      });
+    });
+
+    it('without --yes, keeps unpushed edits to a requested collection and exits 1', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writePreviousPull(directory, editedOrders);
+
+        await runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--collection', 'orders'],
+          api: threeCollectionsApi(['orders']),
+          std: [
+            { err: `× ${directory} holds changes not pushed yet: pass --yes to overwrite them.` },
+          ],
+          exitCode: 1,
+        });
+
+        expect(fs.readFileSync(path.join(directory, 'orders.json'), 'utf8')).toBe(editedOrders);
       });
     });
 
