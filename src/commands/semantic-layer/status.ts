@@ -1,3 +1,4 @@
+import type { Report } from '../../services/semantic-layer-check';
 import type { CollectionCoverage } from '../../services/semantic-layer-manager';
 
 import { Flags } from '@oclif/core';
@@ -12,19 +13,42 @@ import {
 
 const STATUS_LABELS = { todo: 'To do', partial: 'Partly described' };
 
-function toLeftToDo(coverage: CollectionCoverage) {
+function toLeftToDo(coverage: CollectionCoverage, describedLocally: Set<string>) {
+  const { counts } = coverage;
+  const description = counts.collection.described === 0 && !describedLocally.has('collection');
+  const elements = elementsLeftToDo(coverage, describedLocally);
+  const left =
+    Number(description) +
+    elements.fields.length +
+    elements.actions.length +
+    elements.workflows.length;
+  const total = Object.values(counts).reduce((sum, count) => sum + count.total, 0);
+
   return {
     collection: coverage.name,
-    status: coverage.status,
-    fields: coverage.counts.fields,
-    todo: {
-      description: coverage.counts.collection.described === 0,
-      ...elementsLeftToDo(coverage),
+    status: left === total ? ('todo' as const) : ('partial' as const),
+    fields: {
+      described:
+        counts.fields.described + elementsLeftToDo(coverage).fields.length - elements.fields.length,
+      total: counts.fields.total,
     },
+    todo: { description, ...elements },
   };
 }
 
 type LeftToDo = ReturnType<typeof toLeftToDo>;
+
+function hasSomethingLeft({ todo }: LeftToDo): boolean {
+  return todo.description || todo.fields.length + todo.actions.length + todo.workflows.length > 0;
+}
+
+function describedLocallyIn(report: Report, collection: string): Set<string> {
+  return new Set(
+    report.localChanges
+      .filter(change => change.element.collection === collection && change.text.trim())
+      .map(({ element }) => element.key),
+  );
+}
 
 function describeLeftToDo({ collection, status, fields, todo }: LeftToDo): string[] {
   return [
@@ -63,7 +87,12 @@ export default class SemanticLayerStatusCommand extends AbstractSemanticLayerCom
       this.failOnApiError(error, 'The production environment was removed: run the command again.');
     }
 
-    const leftToDo = coverage.filter(isCollectionLeftToDo).map(toLeftToDo);
+    const leftToDo = coverage
+      .filter(isCollectionLeftToDo)
+      .map(collectionCoverage =>
+        toLeftToDo(collectionCoverage, describedLocallyIn(report, collectionCoverage.name)),
+      )
+      .filter(hasSomethingLeft);
 
     if (flags.json) {
       this.log(

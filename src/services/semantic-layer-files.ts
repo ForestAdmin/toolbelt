@@ -135,13 +135,23 @@ export function isCollectionLeftToDo({ status }: CollectionCoverage): boolean {
   return status !== 'described';
 }
 
-export function elementsLeftToDo({ fields, actions, workflows }: CollectionCoverage) {
-  const isToDo = ({ status }: { status: string }) => status === 'todo';
+export function elementsLeftToDo(
+  coverage: CollectionCoverage,
+  describedLocally: Set<string> = new Set(),
+) {
+  const isToDo = (type: ElementType, name: string, status: string) =>
+    status === 'todo' && !describedLocally.has(toElement(coverage.name, type, name).key);
 
   return {
-    fields: fields.filter(isToDo).map(({ name }) => name),
-    actions: actions.filter(isToDo).map(({ name }) => name),
-    workflows: workflows.filter(isToDo).map(({ id, name }) => ({ id, name })),
+    fields: coverage.fields
+      .filter(({ name, status }) => isToDo('field', name, status))
+      .map(({ name }) => name),
+    actions: coverage.actions
+      .filter(({ name, status }) => isToDo('action', name, status))
+      .map(({ name }) => name),
+    workflows: coverage.workflows
+      .filter(({ id, status }) => isToDo('workflow', id, status))
+      .map(({ id, name }) => ({ id, name })),
   };
 }
 

@@ -391,9 +391,9 @@ describe('semantic-layer:status', () => {
                   },
                   {
                     collection: 'customers',
-                    status: 'todo',
+                    status: 'partial',
                     fields: { described: 0, total: 1 },
-                    todo: { description: true, fields: ['email'], actions: [], workflows: [] },
+                    todo: { description: false, fields: ['email'], actions: [], workflows: [] },
                   },
                 ],
               },
@@ -672,6 +672,88 @@ describe('semantic-layer:status', () => {
           ],
           std: [{ err: '× Coverage unavailable (HTTP 500)' }],
           exitCode: 1,
+        });
+      }));
+  });
+  describe('when local files describe elements left to do', () => {
+    it('leaves them out of "Left to do" before the push, and drops a collection with nothing left', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, {
+          orders: { ...ordersFile, fields: { id: 'Order id', status: 'Order state' } },
+          customers: {
+            ...customersFile,
+            description: 'People who buy',
+            fields: { email: 'Email' },
+          },
+        });
+
+        return runStatus(directory, {
+          api: statusApi(),
+          std: [
+            {
+              out: [
+                'Left to do',
+                '  orders: Partly described, 2 of 2 fields described',
+                '    action Release transfer',
+                `    workflow KYC review (${WORKFLOW_ID})`,
+              ].join('\n'),
+            },
+            { not: 'customers: To do' },
+          ],
+        });
+      }));
+
+    it('counts a collection with its first local description as partly described', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { customers: { ...customersFile, description: 'People who buy' } });
+
+        return runStatus(directory, {
+          commandArgs: ['--dir', directory, '--json'],
+          api: statusApi(),
+          std: [
+            {
+              out: {
+                problems: [],
+                changedInForest: [],
+                localChanges: [{ collection: 'customers', type: 'collection', name: 'customers' }],
+                leftToDo: [
+                  {
+                    collection: 'orders',
+                    status: 'partial',
+                    fields: { described: 1, total: 2 },
+                    todo: {
+                      description: false,
+                      fields: ['id'],
+                      actions: ['Release transfer'],
+                      workflows: [{ id: WORKFLOW_ID, name: 'KYC review' }],
+                    },
+                  },
+                  {
+                    collection: 'customers',
+                    status: 'partial',
+                    fields: { described: 0, total: 1 },
+                    todo: { description: false, fields: ['email'], actions: [], workflows: [] },
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      }));
+
+    it('keeps an element emptied locally under "Left to do"', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, {
+          orders: { ...ordersFile, fields: { id: '   ', status: 'Order state' } },
+        });
+
+        return runStatus(directory, {
+          api: statusApi(),
+          std: [
+            {
+              out: ['Left to do', '  orders: Partly described, 1 of 2 fields described'].join('\n'),
+            },
+          ],
         });
       }));
   });
