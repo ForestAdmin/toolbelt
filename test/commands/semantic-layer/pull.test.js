@@ -1007,7 +1007,7 @@ describe('semantic-layer:pull', () => {
       });
     });
 
-    it('without a pull state beside the files of other collections, calls no API, writes nothing and exits 1', async () => {
+    it('without a pull state beside the files of other collections, writes nothing and exits 1', async () => {
       expect.hasAssertions();
 
       await inTemporaryDirectory(async directory => {
@@ -1018,6 +1018,7 @@ describe('semantic-layer:pull', () => {
 
         await runPull(directory, {
           commandArgs: ['-p', '2', '--dir', directory, '--yes', '--collection', 'orders'],
+          api: threeCollectionsApi(['orders']),
           std: [
             {
               err: `× ${path.join(
@@ -1030,6 +1031,41 @@ describe('semantic-layer:pull', () => {
         });
 
         expect(fs.readdirSync(directory)).toStrictEqual(['customers.json']);
+      });
+    });
+
+    it('with --todo and without a pull state, writes nothing beside the file of a requested collection already described and exits 1', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        fs.writeFileSync(path.join(directory, 'orders.json'), JSON.stringify(ordersFile));
+
+        await runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--yes', '--todo', '--collection', 'orders'],
+          api: [
+            () => getEnvironmentListValid(),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .reply(200, {
+                  roles: null,
+                  collections: [
+                    { name: 'orders', status: 'described', fields: [], actions: [], workflows: [] },
+                  ],
+                }),
+          ],
+          std: [
+            {
+              err: `× ${path.join(
+                directory,
+                '.pull-state.json',
+              )} is missing. Pull every collection, without --collection, to write it again.`,
+            },
+          ],
+          exitCode: 1,
+        });
+
+        expect(fs.readdirSync(directory)).toStrictEqual(['orders.json']);
       });
     });
 

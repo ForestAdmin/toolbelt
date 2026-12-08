@@ -94,6 +94,7 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     );
 
     const pulledNames = collections.map(({ name }) => name);
+    this.exitIfPullStateMissing(flags.dir, previousState, pulledNames, flags.collection);
     const keptNames = namesKeptFrom(previousState, projectId, pulledNames, flags.collection);
     const linkedFiles = findLinkedFiles(flags.dir, pulledNames);
     if (linkedFiles.length) {
@@ -186,13 +187,22 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
       return null;
     }
 
-    // Without a pull state, a partial pull records only the requested collections, so every
+    return previousState;
+  }
+
+  private exitIfPullStateMissing(
+    directory: string,
+    previousState: PullState | null,
+    pulledNames: string[],
+    requestedNames?: string[],
+  ): void {
+    // Without a pull state, a partial pull records only the collections it writes, so every
     // text in the files of the others would then read as a local change.
     if (
       !previousState &&
       requestedNames &&
       readCollectionFiles(directory).some(
-        ({ collection, raw }) => !requestedNames.includes(collection) && holdsCollectionKey(raw),
+        ({ collection, raw }) => !pulledNames.includes(collection) && holdsCollectionKey(raw),
       )
     ) {
       this.logger.error(
@@ -203,8 +213,6 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
       );
       this.exit(1);
     }
-
-    return previousState;
   }
 
   private async readCollections(
