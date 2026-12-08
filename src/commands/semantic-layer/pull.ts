@@ -77,7 +77,8 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
   protected async runAuthenticated(): Promise<void> {
     const { flags } = await this.parse(SemanticLayerPullCommand);
     const interactive = Boolean(process.stdin.isTTY);
-    const previousState = this.readPreviousState(flags.dir, flags.collection);
+    const isPartialPull = Boolean(flags.collection) || flags.todo;
+    const previousState = this.readPreviousState(flags.dir, isPartialPull);
     const requestedProjectId = flags.projectId ?? previousState?.projectId;
 
     if (!interactive && requestedProjectId === undefined) {
@@ -94,7 +95,7 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     );
 
     const pulledNames = collections.map(({ name }) => name);
-    this.exitIfPullStateMissing(flags.dir, previousState, pulledNames, flags.collection);
+    this.exitIfPullStateMissing(flags.dir, previousState, pulledNames, isPartialPull);
     const keptNames = namesKeptFrom(previousState, projectId, pulledNames, flags.collection);
     const linkedFiles = findLinkedFiles(flags.dir, pulledNames);
     if (linkedFiles.length) {
@@ -162,16 +163,16 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     }
   }
 
-  private readPreviousState(directory: string, requestedNames?: string[]): PullState | null {
+  private readPreviousState(directory: string, isPartialPull: boolean): PullState | null {
     let previousState: PullState | null;
     try {
       previousState = readPullState(directory);
     } catch (error) {
-      if (requestedNames) {
+      if (isPartialPull) {
         this.logger.error(
           `${
             (error as Error).message
-          } Pull every collection, without --collection, to write it again.`,
+          } Pull every collection, without --collection or --todo, to write it again.`,
         );
         this.exit(1);
       }
@@ -194,13 +195,13 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     directory: string,
     previousState: PullState | null,
     pulledNames: string[],
-    requestedNames?: string[],
+    isPartialPull: boolean,
   ): void {
     // Without a pull state, a partial pull records only the collections it writes, so every
     // text in the files of the others would then read as a local change.
     if (
       !previousState &&
-      requestedNames &&
+      isPartialPull &&
       readCollectionFiles(directory).some(
         ({ collection, raw }) => !pulledNames.includes(collection) && holdsCollectionKey(raw),
       )
@@ -209,7 +210,7 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
         `${path.join(
           directory,
           PULL_STATE_FILE,
-        )} is missing. Pull every collection, without --collection, to write it again.`,
+        )} is missing. Pull every collection, without --collection or --todo, to write it again.`,
       );
       this.exit(1);
     }

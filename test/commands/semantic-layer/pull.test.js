@@ -421,7 +421,7 @@ describe('semantic-layer:pull', () => {
               err: `× ${path.join(
                 directory,
                 '.pull-state.json',
-              )} is not valid JSON. Pull every collection, without --collection, to write it again.`,
+              )} is not valid JSON. Pull every collection, without --collection or --todo, to write it again.`,
             },
           ],
           exitCode: 1,
@@ -917,6 +917,33 @@ describe('semantic-layer:pull', () => {
         expect(fs.existsSync(path.join(directory, 'cards.json'))).toBe(false);
       });
     });
+
+    it('without a pull state beside the file of a collection already described, writes nothing and exits 1', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        fs.writeFileSync(
+          path.join(directory, 'cards.json'),
+          JSON.stringify({ collection: 'cards' }),
+        );
+
+        await runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--yes', '--todo'],
+          api: todoApi(),
+          std: [
+            {
+              err: `× ${path.join(
+                directory,
+                '.pull-state.json',
+              )} is missing. Pull every collection, without --collection or --todo, to write it again.`,
+            },
+          ],
+          exitCode: 1,
+        });
+
+        expect(fs.readdirSync(directory)).toStrictEqual(['cards.json']);
+      });
+    });
   });
 
   describe('when --collection is given', () => {
@@ -1024,7 +1051,7 @@ describe('semantic-layer:pull', () => {
               err: `× ${path.join(
                 directory,
                 '.pull-state.json',
-              )} is missing. Pull every collection, without --collection, to write it again.`,
+              )} is missing. Pull every collection, without --collection or --todo, to write it again.`,
             },
           ],
           exitCode: 1,
@@ -1059,7 +1086,7 @@ describe('semantic-layer:pull', () => {
               err: `× ${path.join(
                 directory,
                 '.pull-state.json',
-              )} is missing. Pull every collection, without --collection, to write it again.`,
+              )} is missing. Pull every collection, without --collection or --todo, to write it again.`,
             },
           ],
           exitCode: 1,
