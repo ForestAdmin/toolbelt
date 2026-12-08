@@ -1,3 +1,10 @@
+# [5.32.0](https://github.com/ForestAdmin/toolbelt/compare/v5.31.0...v5.32.0) (2026-12-08)
+
+
+### Features
+
+* **semantic-layer:** show what is left to describe and pull only that ([#876](https://github.com/ForestAdmin/toolbelt/issues/876)) ([8911675](https://github.com/ForestAdmin/toolbelt/commit/89116756c2f644f88786dcc40e29a015ab1abb3e))
+
 # [5.31.0](https://github.com/ForestAdmin/toolbelt/compare/v5.30.0...v5.31.0) (2026-12-04)
 
 
