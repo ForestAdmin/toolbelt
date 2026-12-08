@@ -1114,6 +1114,37 @@ describe('semantic-layer:pull', () => {
         }),
       ));
 
+    it('with --todo, leaves the file and pull state of a requested collection already described', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writePreviousPull(directory, editedOrders);
+
+        await runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--todo', '--collection', 'orders'],
+          api: [
+            () => getEnvironmentListValid(),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .reply(200, {
+                  roles: null,
+                  collections: [
+                    { name: 'orders', status: 'described', fields: [], actions: [], workflows: [] },
+                  ],
+                }),
+          ],
+          std: [{ out: 'Not pulled, as fully described: orders.' }],
+        });
+
+        expect(fs.readFileSync(path.join(directory, 'orders.json'), 'utf8')).toBe(editedOrders);
+        expect(readJson(path.join(directory, '.pull-state.json'))).toStrictEqual({
+          projectId: 2,
+          collections: { orders: ordersPulled },
+        });
+      });
+    });
+
     it('writes nothing for a collection the coverage does not list, suggests one and exits 1', async () => {
       expect.hasAssertions();
 

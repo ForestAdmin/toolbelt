@@ -26,11 +26,12 @@ import mapInBatches from '../../utils/map-in-batches';
 function namesKeptFrom(
   previousState: PullState | null,
   projectId: number,
+  pulledNames: string[],
   requestedNames?: string[],
 ): string[] {
   if (!requestedNames || previousState?.projectId !== projectId) return [];
 
-  return Object.keys(previousState.collections).filter(name => !requestedNames.includes(name));
+  return Object.keys(previousState.collections).filter(name => !pulledNames.includes(name));
 }
 
 export default class SemanticLayerPullCommand extends AbstractSemanticLayerCommand {
@@ -92,7 +93,7 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     );
 
     const pulledNames = collections.map(({ name }) => name);
-    const keptNames = namesKeptFrom(previousState, projectId, flags.collection);
+    const keptNames = namesKeptFrom(previousState, projectId, pulledNames, flags.collection);
     const linkedFiles = findLinkedFiles(flags.dir, pulledNames);
     if (linkedFiles.length) {
       this.logger.error(
