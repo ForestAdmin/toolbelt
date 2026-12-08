@@ -17,6 +17,19 @@ export type SemanticLayerCollection = {
   workflows: Array<{ id: string; name: string; description: SemanticLayerDescription }>;
 };
 
+type CoverageStatus = 'todo' | 'described';
+
+type Count = { described: number; total: number };
+
+export type CollectionCoverage = {
+  name: string;
+  status: 'todo' | 'partial' | 'described';
+  counts: { collection: Count; fields: Count; actions: Count; workflows: Count };
+  fields: Array<{ name: string; status: CoverageStatus }>;
+  actions: Array<{ name: string; status: CoverageStatus }>;
+  workflows: Array<{ id: string; name: string; status: CoverageStatus }>;
+};
+
 export type SemanticLayerElement = {
   type: 'collection' | 'field' | 'action' | 'workflow';
   collectionName: string | null;
@@ -61,7 +74,7 @@ export default class SemanticLayerManager {
     return response.body;
   }
 
-  async getCoverage(): Promise<{ collections: Array<{ name: string }> }> {
+  async getCoverage(): Promise<{ collections: CollectionCoverage[] }> {
     const response = await this.request('get', 'coverage').send();
 
     return response.body;

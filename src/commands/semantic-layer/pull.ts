@@ -1,18 +1,39 @@
-import type { SemanticLayerCollection } from '../../services/semantic-layer-manager';
+import type { PullState, PulledCollection } from '../../services/semantic-layer-files';
+import type SemanticLayerManager from '../../services/semantic-layer-manager';
+import type { CollectionCoverage } from '../../services/semantic-layer-manager';
 import type { Config } from '@oclif/core';
 
 import { Flags } from '@oclif/core';
+import path from 'path';
 
 import AbstractSemanticLayerCommand from '../../abstract-semantic-layer-command';
 import {
   DEFAULT_DIRECTORY,
+  PULL_STATE_FILE,
+  closestName,
   findLinkedFiles,
   hasLocalChanges,
+  holdsCollectionKey,
+  isCollectionLeftToDo,
+  isLeftToDo,
   isPlainFileName,
+  namesReplacedByPull,
+  readCollectionFiles,
   readPullState,
   writePull,
 } from '../../services/semantic-layer-files';
 import mapInBatches from '../../utils/map-in-batches';
+
+function namesKeptFrom(
+  previousState: PullState | null,
+  projectId: number,
+  pulledNames: string[],
+  requestedNames?: string[],
+): string[] {
+  if (!requestedNames || previousState?.projectId !== projectId) return [];
+
+  return Object.keys(previousState.collections).filter(name => !pulledNames.includes(name));
+}
 
 export default class SemanticLayerPullCommand extends AbstractSemanticLayerCommand {
   private readonly inquirer: { prompt(questions: unknown): Promise<{ confirm: boolean }> };
@@ -36,6 +57,14 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     json: Flags.boolean({
       description: 'Print the result as JSON.',
     }),
+    todo: Flags.boolean({
+      description:
+        'Write only the elements with no description, and the description of each collection.',
+    }),
+    collection: Flags.string({
+      description: 'Write only this collection. Repeatable.',
+      multiple: true,
+    }),
   };
 
   constructor(argv: string[], config: Config, plan?) {
@@ -48,19 +77,8 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
   protected async runAuthenticated(): Promise<void> {
     const { flags } = await this.parse(SemanticLayerPullCommand);
     const interactive = Boolean(process.stdin.isTTY);
-    let previousState: ReturnType<typeof readPullState>;
-    try {
-      previousState = readPullState(flags.dir);
-    } catch (error) {
-      // Without a baseline every existing file counts as a local change, so nothing is lost.
-      previousState = null;
-      this.logger.warn(
-        `${
-          (error as Error).message
-        } It is ignored: the files of collections removed since your last pull stay in the folder.`,
-        { std: 'err' },
-      );
-    }
+    const isPartialPull = Boolean(flags.collection) || flags.todo;
+    const previousState = this.readPreviousState(flags.dir, isPartialPull);
     const requestedProjectId = flags.projectId ?? previousState?.projectId;
 
     if (!interactive && requestedProjectId === undefined) {
@@ -71,26 +89,14 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     const { manager, productionName, projectId } = await this.connectToProduction(
       requestedProjectId,
     );
-    let collections: Array<{ name: string; layer: SemanticLayerCollection }>;
-    let skippedNames: string[];
-    try {
-      const coverage = await manager.getCoverage();
-      // Collection names become file names: one that is not a plain file name stays out.
-      skippedNames = coverage.collections
-        .map(({ name }) => name)
-        .filter(name => !isPlainFileName(name));
-      collections = await mapInBatches(
-        coverage.collections.filter(({ name }) => isPlainFileName(name)),
-        async ({ name }) => ({ name, layer: await manager.getCollection(name) }),
-      );
-    } catch (error) {
-      this.failOnApiError(
-        error,
-        'A collection was removed from the production environment during the pull: run the command again.',
-      );
-    }
+    const { collections, skippedNames, describedNames } = await this.readCollections(
+      manager,
+      flags,
+    );
 
     const pulledNames = collections.map(({ name }) => name);
+    this.exitIfPullStateMissing(flags.dir, previousState, pulledNames, isPartialPull);
+    const keptNames = namesKeptFrom(previousState, projectId, pulledNames, flags.collection);
     const linkedFiles = findLinkedFiles(flags.dir, pulledNames);
     if (linkedFiles.length) {
       this.logger.error(
@@ -101,7 +107,8 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
       this.exit(1);
     }
 
-    if (!flags.yes && hasLocalChanges(flags.dir, previousState, pulledNames)) {
+    const replacedNames = namesReplacedByPull(previousState, pulledNames, keptNames);
+    if (!flags.yes && hasLocalChanges(flags.dir, previousState, replacedNames)) {
       if (!interactive) {
         this.logger.error(
           `${flags.dir} holds changes not pushed yet: pass --yes to overwrite them.`,
@@ -123,12 +130,17 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
       }
     }
 
-    writePull(flags.dir, projectId, collections, previousState);
+    writePull(flags.dir, projectId, collections, previousState, keptNames);
 
     if (flags.json) {
       this.log(
         JSON.stringify(
-          { directory: flags.dir, collections: pulledNames, skipped: skippedNames },
+          {
+            directory: flags.dir,
+            collections: pulledNames,
+            skipped: skippedNames,
+            described: describedNames,
+          },
           null,
           2,
         ),
@@ -146,5 +158,136 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
         `Not pulled, as their names cannot be file names: ${skippedNames.join(', ')}.`,
       );
     }
+    if (describedNames.length) {
+      this.logger.info(`Not pulled, as fully described: ${describedNames.join(', ')}.`);
+    }
+  }
+
+  private readPreviousState(directory: string, isPartialPull: boolean): PullState | null {
+    let previousState: PullState | null;
+    try {
+      previousState = readPullState(directory);
+    } catch (error) {
+      if (isPartialPull) {
+        this.logger.error(
+          `${
+            (error as Error).message
+          } Pull every collection, without --collection or --todo, to write it again.`,
+        );
+        this.exit(1);
+      }
+
+      // Without a baseline every existing file counts as a local change, so nothing is lost.
+      this.logger.warn(
+        `${
+          (error as Error).message
+        } It is ignored: the files of collections removed since your last pull stay in the folder.`,
+        { std: 'err' },
+      );
+
+      return null;
+    }
+
+    return previousState;
+  }
+
+  private exitIfPullStateMissing(
+    directory: string,
+    previousState: PullState | null,
+    pulledNames: string[],
+    isPartialPull: boolean,
+  ): void {
+    // Without a pull state, a partial pull records only the collections it writes, so every
+    // text in the files of the others would then read as a local change.
+    if (
+      !previousState &&
+      isPartialPull &&
+      readCollectionFiles(directory).some(
+        ({ collection, raw }) => !pulledNames.includes(collection) && holdsCollectionKey(raw),
+      )
+    ) {
+      this.logger.error(
+        `${path.join(
+          directory,
+          PULL_STATE_FILE,
+        )} is missing. Pull every collection, without --collection or --todo, to write it again.`,
+      );
+      this.exit(1);
+    }
+  }
+
+  private async readCollections(
+    manager: SemanticLayerManager,
+    { todo, collection: requestedNames }: { todo: boolean; collection?: string[] },
+  ): Promise<{
+    collections: PulledCollection[];
+    skippedNames: string[];
+    describedNames: string[];
+  }> {
+    const removedDuringPullMessage =
+      'A collection was removed from the production environment during the pull: run the command again.';
+    let coverage: CollectionCoverage[];
+    try {
+      ({ collections: coverage } = await manager.getCoverage());
+    } catch (error) {
+      this.failOnApiError(error, removedDuringPullMessage);
+    }
+
+    const inScope = requestedNames
+      ? this.findRequestedCollections(coverage, requestedNames)
+      : coverage;
+    const isPulled = (collectionCoverage: CollectionCoverage) =>
+      !todo || isCollectionLeftToDo(collectionCoverage);
+    try {
+      return {
+        // Collection names become file names: one that is not a plain file name stays out.
+        skippedNames: inScope.map(({ name }) => name).filter(name => !isPlainFileName(name)),
+        describedNames: requestedNames
+          ? inScope
+              .filter(collectionCoverage => !isPulled(collectionCoverage))
+              .map(({ name }) => name)
+          : [],
+        collections: await mapInBatches(
+          inScope.filter(
+            collectionCoverage =>
+              isPlainFileName(collectionCoverage.name) && isPulled(collectionCoverage),
+          ),
+          async collectionCoverage => ({
+            name: collectionCoverage.name,
+            layer: await manager.getCollection(collectionCoverage.name),
+            isWritten: todo ? isLeftToDo(collectionCoverage) : undefined,
+          }),
+        ),
+      };
+    } catch (error) {
+      return this.failOnApiError(error, removedDuringPullMessage);
+    }
+  }
+
+  private findRequestedCollections(
+    coverage: CollectionCoverage[],
+    requestedNames: string[],
+  ): CollectionCoverage[] {
+    const coverageNames = coverage.map(({ name }) => name);
+    requestedNames.forEach(name => {
+      if (!coverageNames.includes(name)) {
+        const suggestion = closestName(name, coverageNames);
+        this.logger.error(
+          `Unknown collection "${name}", or your role cannot reach it.${
+            suggestion ? ` Did you mean "${suggestion}"?` : ''
+          }`,
+        );
+        this.exit(1);
+      }
+
+      if (!isPlainFileName(name)) {
+        this.logger.error(
+          `Collection "${name}" cannot be pulled, as its name cannot be a file name.`,
+        );
+        this.exit(1);
+      }
+    });
+
+    return coverage.filter(({ name }) => requestedNames.includes(name));
   }
 }

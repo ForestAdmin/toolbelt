@@ -1060,4 +1060,46 @@ describe('semantic-layer:push', () => {
       });
     });
   });
+
+  describe('when the pull left out an element that is written back into its file', () => {
+    it('sends the version Forest had at the pull and records the new one in the pull state', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        const { 'field/status': statusPulled, ...ordersPulled } = pullState.collections.orders;
+        writeFiles(
+          directory,
+          { ...ordersFile, fields: { id: '', status: 'Shipping state' } },
+          {
+            projectId: 2,
+            collections: { orders: ordersPulled },
+            omitted: { orders: { 'field/status': statusPulled } },
+          },
+        );
+
+        await runPush(directory, {
+          args: ['--yes'],
+          api: [
+            ...statusApi(),
+            batchApi(
+              [statusWrite],
+              [200, { batchId: 'batch-1', descriptions: [savedAs(statusWrite, 21)] }],
+            ),
+          ],
+          std: [{ out: '1 descriptions pushed to' }],
+        });
+
+        expect(readState(directory)).toStrictEqual({
+          projectId: 2,
+          collections: {
+            orders: {
+              ...ordersPulled,
+              'field/status': { versionId: 21, text: 'Shipping state' },
+            },
+          },
+          omitted: { orders: {} },
+        });
+      });
+    });
+  });
 });
