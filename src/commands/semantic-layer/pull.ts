@@ -13,6 +13,7 @@ import {
   closestName,
   findLinkedFiles,
   hasLocalChanges,
+  holdsCollectionKey,
   isCollectionLeftToDo,
   isLeftToDo,
   isPlainFileName,
@@ -190,7 +191,9 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     if (
       !previousState &&
       requestedNames &&
-      readCollectionFiles(directory).some(({ collection }) => !requestedNames.includes(collection))
+      readCollectionFiles(directory).some(
+        ({ collection, raw }) => !requestedNames.includes(collection) && holdsCollectionKey(raw),
+      )
     ) {
       this.logger.error(
         `${path.join(

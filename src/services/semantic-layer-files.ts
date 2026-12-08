@@ -274,6 +274,14 @@ export function parseCollectionFile(
     : { file: value as CollectionFile, problems: [] };
 }
 
+export function holdsCollectionKey(raw: string): boolean {
+  try {
+    return JSON.parse(raw)?.collection !== undefined;
+  } catch {
+    return true;
+  }
+}
+
 export function readCollectionFiles(directory: string): Array<{ collection: string; raw: string }> {
   if (!existsSync(directory)) return [];
 

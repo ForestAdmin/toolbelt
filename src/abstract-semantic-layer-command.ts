@@ -9,6 +9,7 @@ import { extractDetail } from './services/layout/errors';
 import { compareWithForest, emptyReport, mergeReports } from './services/semantic-layer-check';
 import {
   closestName,
+  holdsCollectionKey,
   parseCollectionFile,
   readCollectionFiles,
   readPullState,
@@ -16,14 +17,6 @@ import {
 import SemanticLayerManager from './services/semantic-layer-manager';
 import withCurrentProject from './services/with-current-project';
 import mapInBatches from './utils/map-in-batches';
-
-function holdsCollectionKey(raw: string): boolean {
-  try {
-    return JSON.parse(raw)?.collection !== undefined;
-  } catch {
-    return true;
-  }
-}
 
 function describeApiError(status: number, response?: { body?: unknown; text?: string }): string {
   // A non-JSON error page (from a gateway) leaves `body` empty and only fills `text`.

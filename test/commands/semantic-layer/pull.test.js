@@ -1033,6 +1033,26 @@ describe('semantic-layer:pull', () => {
       });
     });
 
+    it('without a pull state, writes the requested collection beside a JSON file that is not a collection', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        fs.writeFileSync(path.join(directory, 'index.json'), JSON.stringify({ name: 'notes' }));
+
+        await runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--yes', '--collection', 'orders'],
+          api: threeCollectionsApi(['orders']),
+          std: [{ out: '1 collections pulled' }],
+        });
+
+        expect(fs.readdirSync(directory).sort()).toStrictEqual([
+          '.pull-state.json',
+          'index.json',
+          'orders.json',
+        ]);
+      });
+    });
+
     it('without --yes, keeps unpushed edits to a requested collection and exits 1', async () => {
       expect.hasAssertions();
 
