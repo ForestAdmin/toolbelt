@@ -1,3 +1,10 @@
+# [5.33.0](https://github.com/ForestAdmin/toolbelt/compare/v5.32.0...v5.33.0) (2026-12-11)
+
+
+### Features
+
+* **roles:** add display name columns to roles:export --team ([#869](https://github.com/ForestAdmin/toolbelt/issues/869)) ([d97816b](https://github.com/ForestAdmin/toolbelt/commit/d97816bcbdc8f2582d236b33841bf9c7d28d20ab))
+
 # [5.32.0](https://github.com/ForestAdmin/toolbelt/compare/v5.31.0...v5.32.0) (2026-12-08)
 
 
