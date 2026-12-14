@@ -28,8 +28,9 @@ export const MARKETPLACE_NAME = 'forest-admin-ai';
 
 /**
  * The Forest plugins this command ships — the ONLY thing it decides, and it decides it once for
- * both routes. These three are what "knowing Forest" means: how to build a back-office (`forest`),
- * how to write agent code (`forest-code`), and how to look things up (`forest-docs`).
+ * both routes. These are what "knowing Forest" means: how to build a back-office (`forest`),
+ * how to write agent code (`forest-code`), how to look things up (`forest-docs`), and how to
+ * describe the project from its code for the AI agents (`forest-semantic-layer`).
  *
  * `forest-mcp` is not one of them: it is a data-access server for querying a live project's
  * records, not help for the developer, so it has no place in a command whose job is to teach the
@@ -43,7 +44,7 @@ export const MARKETPLACE_NAME = 'forest-admin-ai';
  * as a whole; what it contains is the marketplace's call, not ours. Choosing plugins is a product
  * decision, choosing their contents is drift waiting to happen.
  */
-export const FOREST_PLUGINS = ['forest', 'forest-code', 'forest-docs'];
+export const FOREST_PLUGINS = ['forest', 'forest-code', 'forest-docs', 'forest-semantic-layer'];
 
 /**
  * The single skills dir on the copy route. `.agents/skills/` is the cross-agent convention:

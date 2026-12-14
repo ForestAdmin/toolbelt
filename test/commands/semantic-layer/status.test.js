@@ -131,11 +131,40 @@ const cardsCoverage = {
 
 const serverApi = () => nock('http://localhost:3001');
 
-const coverageApi = (collections = [ordersCoverage, customersCoverage, cardsCoverage]) =>
+const coverageApi = (
+  collections = [ordersCoverage, customersCoverage, cardsCoverage],
+  { usageReady, canWriteDescriptions = true } = {},
+) =>
   serverApi()
     .get(`${SEMANTIC_LAYER_PATH}/coverage`)
     .matchHeader('forest-project-id', '2')
-    .reply(200, { roles: null, canWriteDescriptions: true, collections });
+    .reply(200, { roles: null, canWriteDescriptions, usageReady, collections });
+
+const withPriorityReasons = [
+  {
+    ...ordersCoverage,
+    usage: 40,
+    actions: [{ name: 'Release transfer', status: 'todo', usage: 30, usedEveryDay: true }],
+    workflows: [
+      {
+        id: WORKFLOW_ID,
+        name: 'KYC review',
+        status: 'todo',
+        usage: 5,
+        lookAlikes: [{ name: 'Release transfer', collectionName: 'orders', workflowId: null }],
+      },
+    ],
+  },
+  { ...customersCoverage, usage: 50, usedEveryDay: true },
+  { ...cardsCoverage, usage: 90, usedEveryDay: true },
+];
+
+const priorityApi = coverageOptions => [
+  () => getEnvironmentListValid(),
+  () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, ordersLayer),
+  () => serverApi().get(`${COLLECTIONS_PATH}/customers`).reply(200, customersLayer),
+  () => coverageApi(withPriorityReasons, coverageOptions),
+];
 
 const statusApi = ({ orders = ordersLayer, customers = customersLayer } = {}) => [
   () => getEnvironmentListValid(),
@@ -377,6 +406,7 @@ describe('semantic-layer:status', () => {
                   },
                 ],
                 localChanges: [{ collection: 'customers', type: 'collection', name: 'customers' }],
+                priority: [],
                 leftToDo: [
                   {
                     collection: 'orders',
@@ -717,6 +747,7 @@ describe('semantic-layer:status', () => {
                 problems: [],
                 changedInForest: [],
                 localChanges: [{ collection: 'customers', type: 'collection', name: 'customers' }],
+                priority: [],
                 leftToDo: [
                   {
                     collection: 'orders',
@@ -786,6 +817,116 @@ describe('semantic-layer:status', () => {
               ].join('\n'),
             },
           ],
+        });
+      }));
+  });
+  describe('when the coverage gives priority reasons and usage is ready', () => {
+    it('opens "Left to do" with the priority elements, most used first', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          api: priorityApi({ usageReady: true }),
+          std: [
+            {
+              out: [
+                'Left to do',
+                '  Priority',
+                '    collection customers',
+                '    action orders.Release transfer',
+                `    workflow orders.KYC review (${WORKFLOW_ID})`,
+                '  orders: Partly described, 1 of 2 fields described',
+              ].join('\n'),
+            },
+          ],
+        });
+      }));
+
+    it('lists them under "priority" with --json', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          commandArgs: ['--dir', directory, '--json'],
+          api: priorityApi({ usageReady: true }),
+          std: [
+            {
+              out: {
+                problems: [],
+                changedInForest: [],
+                localChanges: [],
+                priority: [
+                  { collection: 'customers', type: 'collection', name: 'customers' },
+                  { collection: 'orders', type: 'action', name: 'Release transfer' },
+                  { collection: 'orders', type: 'workflow', name: 'KYC review', id: WORKFLOW_ID },
+                ],
+                leftToDo: [
+                  {
+                    collection: 'orders',
+                    status: 'partial',
+                    fields: { described: 1, total: 2 },
+                    todo: {
+                      description: false,
+                      fields: ['id'],
+                      actions: ['Release transfer'],
+                      workflows: [{ id: WORKFLOW_ID, name: 'KYC review' }],
+                    },
+                  },
+                  {
+                    collection: 'customers',
+                    status: 'todo',
+                    fields: { described: 0, total: 1 },
+                    todo: { description: true, fields: ['email'], actions: [], workflows: [] },
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      }));
+
+    it('leaves out an element described in a local file', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, {
+          orders: { ...ordersFile, actions: { 'Release transfer': 'Sends the money' } },
+        });
+
+        return runStatus(directory, {
+          api: priorityApi({ usageReady: true }),
+          std: [
+            {
+              out: [
+                'Left to do',
+                '  Priority',
+                '    collection customers',
+                `    workflow orders.KYC review (${WORKFLOW_ID})`,
+              ].join('\n'),
+            },
+          ],
+        });
+      }));
+  });
+
+  describe('when usage is not ready', () => {
+    it('lists no priority group', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          api: priorityApi({ usageReady: false }),
+          std: [{ out: ['Left to do', '  orders:'].join('\n') }, { not: 'Priority' }],
+        });
+      }));
+  });
+
+  describe('when the user cannot write descriptions', () => {
+    it('lists no priority group', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          api: priorityApi({ usageReady: true, canWriteDescriptions: false }),
+          std: [{ out: ['Left to do', '  orders:'].join('\n') }, { not: 'Priority' }],
         });
       }));
   });

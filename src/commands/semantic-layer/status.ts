@@ -1,5 +1,9 @@
 import type { Report } from '../../services/semantic-layer-check';
-import type { CollectionCoverage } from '../../services/semantic-layer-manager';
+import type {
+  CollectionCoverage,
+  Coverage,
+  PriorityReasons,
+} from '../../services/semantic-layer-manager';
 
 import { Flags } from '@oclif/core';
 
@@ -59,6 +63,77 @@ function describeLeftToDo({ collection, status, fields, todo }: LeftToDo): strin
   ];
 }
 
+type PriorityElement = {
+  collection: string;
+  type: 'collection' | 'action' | 'workflow';
+  name: string;
+  id?: string;
+};
+
+const isPriority = ({ usedEveryDay, lookAlikes }: PriorityReasons) =>
+  usedEveryDay === true || Boolean(lookAlikes?.length);
+
+function priorityElements(coverage: Coverage, report: Report): PriorityElement[] {
+  if (!coverage.canWriteDescriptions || !coverage.usageReady) return [];
+
+  return coverage.collections
+    .flatMap(collectionCoverage => {
+      const { name: collection } = collectionCoverage;
+      const describedLocally = describedLocallyIn(report, collection);
+      const left = elementsLeftToDo(collectionCoverage, describedLocally);
+      const isCollectionToDo =
+        collectionCoverage.status === 'todo' && !describedLocally.has('collection');
+      const candidates: Array<{ reasons: PriorityReasons; element: PriorityElement }> = [
+        ...(isCollectionToDo
+          ? [
+              {
+                reasons: collectionCoverage,
+                element: { collection, type: 'collection' as const, name: collection },
+              },
+            ]
+          : []),
+        ...collectionCoverage.actions
+          .filter(({ name }) => left.actions.includes(name))
+          .map(action => ({
+            reasons: action,
+            element: { collection, type: 'action' as const, name: action.name },
+          })),
+        ...collectionCoverage.workflows
+          .filter(({ id }) => left.workflows.some(workflow => workflow.id === id))
+          .map(workflow => ({
+            reasons: workflow,
+            element: {
+              collection,
+              type: 'workflow' as const,
+              name: workflow.name,
+              id: workflow.id,
+            },
+          })),
+      ];
+
+      return candidates.filter(({ reasons }) => isPriority(reasons));
+    })
+    .sort(
+      (a, b) =>
+        (b.reasons.usage ?? 0) - (a.reasons.usage ?? 0) ||
+        a.element.name.localeCompare(b.element.name),
+    )
+    .map(({ element }) => element);
+}
+
+function describePriority(priority: PriorityElement[]): string[] {
+  if (!priority.length) return [];
+
+  return [
+    'Priority',
+    ...priority.map(({ collection, type, name, id }) =>
+      type === 'collection'
+        ? `  collection ${name}`
+        : `  ${type} ${collection}.${name}${id ? ` (${id})` : ''}`,
+    ),
+  ];
+}
+
 export default class SemanticLayerStatusCommand extends AbstractSemanticLayerCommand {
   static override description =
     'Compare the files written by semantic-layer:pull with the pull and with the production environment now.';
@@ -80,14 +155,15 @@ export default class SemanticLayerStatusCommand extends AbstractSemanticLayerCom
   protected async runAuthenticated(): Promise<void> {
     const { flags } = await this.parse(SemanticLayerStatusCommand);
     const { manager, report } = await this.checkPull(flags.dir, flags.projectId);
-    let coverage: CollectionCoverage[];
+    let fullCoverage: Coverage;
     try {
-      ({ collections: coverage } = await manager.getCoverage());
+      fullCoverage = await manager.getCoverage();
     } catch (error) {
       this.failOnApiError(error, 'The production environment was removed: run the command again.');
     }
 
-    const leftToDo = coverage
+    const priority = priorityElements(fullCoverage, report);
+    const leftToDo = fullCoverage.collections
       .filter(isCollectionLeftToDo)
       .map(collectionCoverage =>
         toLeftToDo(collectionCoverage, describedLocallyIn(report, collectionCoverage.name)),
@@ -109,6 +185,7 @@ export default class SemanticLayerStatusCommand extends AbstractSemanticLayerCom
               updatedAt: description.updatedAt,
             })),
             localChanges: report.localChanges.map(({ element }) => toJsonElement(element)),
+            priority,
             leftToDo,
           },
           null,
@@ -125,7 +202,10 @@ export default class SemanticLayerStatusCommand extends AbstractSemanticLayerCom
         'Local changes',
         report.localChanges.map(({ element }) => element.label),
       );
-      this.logListSection('Left to do', leftToDo.flatMap(describeLeftToDo));
+      this.logListSection('Left to do', [
+        ...describePriority(priority),
+        ...leftToDo.flatMap(describeLeftToDo),
+      ]);
     }
 
     if (report.problems.length) this.exit(1);
