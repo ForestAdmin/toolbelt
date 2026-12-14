@@ -21,7 +21,8 @@ type CoverageStatus = 'todo' | 'described';
 
 type Count = { described: number; total: number };
 
-export type PriorityReasons = { usedEveryDay?: boolean; lookAlikes?: unknown[]; usage?: number };
+export type LookAlike = { name: string; collectionName: string | null; workflowId: string | null };
+export type PriorityReasons = { usedEveryDay?: boolean; lookAlikes?: LookAlike[]; usage?: number };
 
 export type CollectionCoverage = PriorityReasons & {
   name: string;

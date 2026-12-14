@@ -183,11 +183,34 @@ const withPriorityReasons = [
   },
 ];
 
-const priorityApi = coverageOptions => [
+const priorityApi = (coverageOptions, collections = withPriorityReasons) => [
   () => getEnvironmentListValid(),
   () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, ordersLayer),
   () => serverApi().get(`${COLLECTIONS_PATH}/customers`).reply(200, customersLayer),
-  () => coverageApi(withPriorityReasons, coverageOptions),
+  () => coverageApi(collections, coverageOptions),
+];
+
+const orderedLikeThePage = [
+  {
+    ...ordersCoverage,
+    actions: [
+      { name: 'Step 10', status: 'todo', usage: 10, usedEveryDay: true },
+      { name: 'Step 2', status: 'todo', usage: 10, usedEveryDay: true },
+      { name: 'Beta', status: 'todo', usage: 20, usedEveryDay: true },
+      { name: 'Alpha', status: 'todo', usage: 50, usedEveryDay: true },
+      {
+        name: 'Gamma',
+        status: 'todo',
+        usage: 1,
+        lookAlikes: [{ name: 'Alpha', collectionName: 'orders', workflowId: null }],
+      },
+      { name: 'Paid', status: 'described', usage: 99, usedEveryDay: true },
+    ],
+    workflows: [
+      { id: WORKFLOW_ID, name: 'KYC review', status: 'described', usage: 99, usedEveryDay: true },
+    ],
+  },
+  customersCoverage,
 ];
 
 const statusApi = ({ orders = ordersLayer, customers = customersLayer } = {}) => [
@@ -1021,6 +1044,52 @@ describe('semantic-layer:status', () => {
           commandArgs: ['--dir', directory, '--json'],
           api: priorityApi({ usageReady: false }),
           std: [{ out: '"priority": null' }],
+        });
+      }));
+  });
+
+  describe('when the coverage leaves out usageReady and canWriteDescriptions', () => {
+    it('returns "priority" as null with --json', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          commandArgs: ['--dir', directory, '--json'],
+          api: [
+            ...priorityApi().slice(0, 3),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .matchHeader('forest-project-id', '2')
+                .reply(200, { roles: null, collections: withPriorityReasons }),
+          ],
+          std: [{ out: '"priority": null' }],
+        });
+      }));
+  });
+
+  describe('when priority elements look alike, tie on usage or are already described', () => {
+    it('orders them like the page and leaves out the described ones', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          api: priorityApi({ usageReady: true }, orderedLikeThePage),
+          std: [
+            {
+              out: [
+                '  Priority',
+                '    action orders.Alpha',
+                '    action orders.Gamma',
+                '    action orders.Beta',
+                '    action orders.Step 2',
+                '    action orders.Step 10',
+                '  orders:',
+              ].join('\n'),
+            },
+            { not: 'action orders.Paid' },
+            { not: 'workflow orders.KYC review' },
+          ],
         });
       }));
   });

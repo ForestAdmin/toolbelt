@@ -2,6 +2,7 @@ import type { Report } from '../../services/semantic-layer-check';
 import type {
   CollectionCoverage,
   Coverage,
+  LookAlike,
   PriorityReasons,
 } from '../../services/semantic-layer-manager';
 
@@ -73,17 +74,57 @@ type PriorityElement = {
 const isPriority = ({ usedEveryDay, lookAlikes }: PriorityReasons) =>
   usedEveryDay === true || Boolean(lookAlikes?.length);
 
+type PriorityCandidate = { reasons: PriorityReasons; element: PriorityElement };
+
+const byName = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+
+const keyOf = ({ collection, type, name, id }: PriorityElement) =>
+  type === 'workflow' ? `workflow/${id}` : `${type}/${type === 'action' ? collection : ''}/${name}`;
+
+const lookAlikeKey = (type: PriorityElement['type'], lookAlike: LookAlike) =>
+  type === 'workflow'
+    ? `workflow/${lookAlike.workflowId}`
+    : `${type}/${type === 'action' ? lookAlike.collectionName : ''}/${lookAlike.name}`;
+
+const looksLike = (candidate: PriorityCandidate, other: PriorityCandidate) =>
+  (candidate.reasons.lookAlikes ?? []).some(
+    lookAlike => lookAlikeKey(candidate.element.type, lookAlike) === keyOf(other.element),
+  );
+
+function withLookAlikesNext(candidates: PriorityCandidate[]): PriorityCandidate[] {
+  const placed = new Set<PriorityCandidate>();
+
+  candidates.forEach(candidate => {
+    const group = [candidate];
+
+    for (let index = 0; index < group.length; index += 1) {
+      const current = group[index];
+
+      if (!placed.has(current)) {
+        placed.add(current);
+        group.push(
+          ...candidates.filter(
+            other => !placed.has(other) && (looksLike(current, other) || looksLike(other, current)),
+          ),
+        );
+      }
+    }
+  });
+
+  return [...placed];
+}
+
 function priorityElements(coverage: Coverage, report: Report): PriorityElement[] | null {
   if (!coverage.canWriteDescriptions || !coverage.usageReady) return null;
 
-  return coverage.collections
+  const ranked = coverage.collections
     .flatMap(collectionCoverage => {
       const { name: collection } = collectionCoverage;
       const describedLocally = describedLocallyIn(report, collection);
       const left = elementsLeftToDo(collectionCoverage, describedLocally);
       const isCollectionToDo =
         collectionCoverage.status === 'todo' && !describedLocally.has('collection');
-      const candidates: Array<{ reasons: PriorityReasons; element: PriorityElement }> = [
+      const candidates: PriorityCandidate[] = [
         ...(isCollectionToDo
           ? [
               {
@@ -116,9 +157,10 @@ function priorityElements(coverage: Coverage, report: Report): PriorityElement[]
     .sort(
       (a, b) =>
         (b.reasons.usage ?? 0) - (a.reasons.usage ?? 0) ||
-        a.element.name.localeCompare(b.element.name),
-    )
-    .map(({ element }) => element);
+        byName.compare(a.element.name, b.element.name),
+    );
+
+  return withLookAlikesNext(ranked).map(({ element }) => element);
 }
 
 function describePriority(priority: PriorityElement[] | null, coverage: Coverage): string[] {
