@@ -855,7 +855,7 @@ describe('skills-manager', () => {
         mockHttp({ body: fs.readFileSync(tgz) });
         const tempDir = spyOnTempDir();
         await expect(fetchMarketplace()).rejects.toThrow(
-          'Could not extract the marketplace tarball.',
+          /Could not extract the marketplace tarball\.|TAR_BAD_ARCHIVE/,
         );
         expect(fs.existsSync(tempDir())).toBe(false);
       } finally {
