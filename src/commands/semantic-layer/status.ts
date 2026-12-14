@@ -73,8 +73,8 @@ type PriorityElement = {
 const isPriority = ({ usedEveryDay, lookAlikes }: PriorityReasons) =>
   usedEveryDay === true || Boolean(lookAlikes?.length);
 
-function priorityElements(coverage: Coverage, report: Report): PriorityElement[] {
-  if (!coverage.canWriteDescriptions || !coverage.usageReady) return [];
+function priorityElements(coverage: Coverage, report: Report): PriorityElement[] | null {
+  if (!coverage.canWriteDescriptions || !coverage.usageReady) return null;
 
   return coverage.collections
     .flatMap(collectionCoverage => {
@@ -121,7 +121,15 @@ function priorityElements(coverage: Coverage, report: Report): PriorityElement[]
     .map(({ element }) => element);
 }
 
-function describePriority(priority: PriorityElement[]): string[] {
+function describePriority(priority: PriorityElement[] | null, coverage: Coverage): string[] {
+  if (!priority) {
+    return [
+      coverage.canWriteDescriptions
+        ? 'Priority unavailable: usage is not ready yet'
+        : 'Priority unavailable: you cannot write descriptions',
+    ];
+  }
+
   if (!priority.length) return [];
 
   return [
@@ -203,7 +211,7 @@ export default class SemanticLayerStatusCommand extends AbstractSemanticLayerCom
         report.localChanges.map(({ element }) => element.label),
       );
       this.logListSection('Left to do', [
-        ...describePriority(priority),
+        ...describePriority(priority, fullCoverage),
         ...leftToDo.flatMap(describeLeftToDo),
       ]);
     }

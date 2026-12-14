@@ -133,7 +133,7 @@ const serverApi = () => nock('http://localhost:3001');
 
 const coverageApi = (
   collections = [ordersCoverage, customersCoverage, cardsCoverage],
-  { usageReady, canWriteDescriptions = true } = {},
+  { usageReady = true, canWriteDescriptions = true } = {},
 ) =>
   serverApi()
     .get(`${SEMANTIC_LAYER_PATH}/coverage`)
@@ -147,6 +147,9 @@ const withPriorityReasons = [
     actions: [
       { name: 'Release transfer', status: 'todo', usage: 30, usedEveryDay: true },
       { name: 'Cancel', status: 'todo', usage: 99 },
+      { name: 'Approve', status: 'todo', usage: 30, usedEveryDay: true },
+      { name: 'Refund', status: 'todo', usage: 70, lookAlikes: [] },
+      { name: 'Archive', status: 'todo', usedEveryDay: true },
     ],
     workflows: [
       {
@@ -160,6 +163,24 @@ const withPriorityReasons = [
   },
   { ...customersCoverage, usage: 50, usedEveryDay: true },
   { ...cardsCoverage, usage: 90, usedEveryDay: true },
+  {
+    name: 'invoices',
+    status: 'partial',
+    usage: 80,
+    usedEveryDay: true,
+    counts: {
+      collection: count(0, 1),
+      fields: count(1, 2),
+      actions: count(0, 0),
+      workflows: count(0, 0),
+    },
+    fields: [
+      { name: 'total', status: 'described' },
+      { name: 'paidAt', status: 'todo' },
+    ],
+    actions: [],
+    workflows: [],
+  },
 ];
 
 const priorityApi = coverageOptions => [
@@ -824,7 +845,7 @@ describe('semantic-layer:status', () => {
       }));
   });
   describe('when the coverage gives priority reasons and usage is ready', () => {
-    it('opens "Left to do" with the priority elements, most used first', () =>
+    it('opens "Left to do" with the priority elements, most used first, and only those', () =>
       inTemporaryDirectory(directory => {
         writeFiles(directory);
 
@@ -836,11 +857,16 @@ describe('semantic-layer:status', () => {
                 'Left to do',
                 '  Priority',
                 '    collection customers',
+                '    action orders.Approve',
                 '    action orders.Release transfer',
                 `    workflow orders.KYC review (${WORKFLOW_ID})`,
+                '    action orders.Archive',
                 '  orders: Partly described, 1 of 2 fields described',
               ].join('\n'),
             },
+            { not: 'collection invoices' },
+            { not: 'action orders.Refund' },
+            { not: 'action orders.Cancel' },
           ],
         });
       }));
@@ -860,8 +886,10 @@ describe('semantic-layer:status', () => {
                 localChanges: [],
                 priority: [
                   { collection: 'customers', type: 'collection', name: 'customers' },
+                  { collection: 'orders', type: 'action', name: 'Approve' },
                   { collection: 'orders', type: 'action', name: 'Release transfer' },
                   { collection: 'orders', type: 'workflow', name: 'KYC review', id: WORKFLOW_ID },
+                  { collection: 'orders', type: 'action', name: 'Archive' },
                 ],
                 leftToDo: [
                   {
@@ -871,7 +899,7 @@ describe('semantic-layer:status', () => {
                     todo: {
                       description: false,
                       fields: ['id'],
-                      actions: ['Release transfer', 'Cancel'],
+                      actions: ['Release transfer', 'Cancel', 'Approve', 'Refund', 'Archive'],
                       workflows: [{ id: WORKFLOW_ID, name: 'KYC review' }],
                     },
                   },
@@ -880,6 +908,12 @@ describe('semantic-layer:status', () => {
                     status: 'todo',
                     fields: { described: 0, total: 1 },
                     todo: { description: true, fields: ['email'], actions: [], workflows: [] },
+                  },
+                  {
+                    collection: 'invoices',
+                    status: 'partial',
+                    fields: { described: 1, total: 2 },
+                    todo: { description: true, fields: ['paidAt'], actions: [], workflows: [] },
                   },
                 ],
               },
@@ -902,7 +936,9 @@ describe('semantic-layer:status', () => {
                 'Left to do',
                 '  Priority',
                 '    collection customers',
+                '    action orders.Approve',
                 `    workflow orders.KYC review (${WORKFLOW_ID})`,
+                '    action orders.Archive',
               ].join('\n'),
             },
           ],
@@ -919,11 +955,39 @@ describe('semantic-layer:status', () => {
               out: [
                 'Left to do',
                 '  Priority',
+                '    action orders.Approve',
                 '    action orders.Release transfer',
                 `    workflow orders.KYC review (${WORKFLOW_ID})`,
+                '    action orders.Archive',
               ].join('\n'),
             },
             { not: 'collection customers' },
+          ],
+        });
+      }));
+
+    it('leaves out a workflow whose description is written in a local file', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, {
+          orders: {
+            ...ordersFile,
+            workflows: { [WORKFLOW_ID]: { name: 'KYC review', description: 'Checks identity' } },
+          },
+        });
+
+        return runStatus(directory, {
+          api: priorityApi({ usageReady: true }),
+          std: [
+            {
+              out: [
+                '  Priority',
+                '    collection customers',
+                '    action orders.Approve',
+                '    action orders.Release transfer',
+                '    action orders.Archive',
+              ].join('\n'),
+            },
+            { not: 'workflow orders.KYC review' },
           ],
         });
       }));
@@ -936,7 +1000,27 @@ describe('semantic-layer:status', () => {
 
         return runStatus(directory, {
           api: priorityApi({ usageReady: false }),
-          std: [{ out: ['Left to do', '  orders:'].join('\n') }, { not: 'Priority' }],
+          std: [
+            {
+              out: [
+                'Left to do',
+                '  Priority unavailable: usage is not ready yet',
+                '  orders:',
+              ].join('\n'),
+            },
+            { not: '    collection customers' },
+          ],
+        });
+      }));
+
+    it('returns "priority" as null with --json', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          commandArgs: ['--dir', directory, '--json'],
+          api: priorityApi({ usageReady: false }),
+          std: [{ out: '"priority": null' }],
         });
       }));
   });
@@ -948,7 +1032,16 @@ describe('semantic-layer:status', () => {
 
         return runStatus(directory, {
           api: priorityApi({ usageReady: true, canWriteDescriptions: false }),
-          std: [{ out: ['Left to do', '  orders:'].join('\n') }, { not: 'Priority' }],
+          std: [
+            {
+              out: [
+                'Left to do',
+                '  Priority unavailable: you cannot write descriptions',
+                '  orders:',
+              ].join('\n'),
+            },
+            { not: '    collection customers' },
+          ],
         });
       }));
   });
