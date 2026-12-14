@@ -144,7 +144,10 @@ const withPriorityReasons = [
   {
     ...ordersCoverage,
     usage: 40,
-    actions: [{ name: 'Release transfer', status: 'todo', usage: 30, usedEveryDay: true }],
+    actions: [
+      { name: 'Release transfer', status: 'todo', usage: 30, usedEveryDay: true },
+      { name: 'Cancel', status: 'todo', usage: 99 },
+    ],
     workflows: [
       {
         id: WORKFLOW_ID,
@@ -868,7 +871,7 @@ describe('semantic-layer:status', () => {
                     todo: {
                       description: false,
                       fields: ['id'],
-                      actions: ['Release transfer'],
+                      actions: ['Release transfer', 'Cancel'],
                       workflows: [{ id: WORKFLOW_ID, name: 'KYC review' }],
                     },
                   },
@@ -902,6 +905,25 @@ describe('semantic-layer:status', () => {
                 `    workflow orders.KYC review (${WORKFLOW_ID})`,
               ].join('\n'),
             },
+          ],
+        });
+      }));
+    it('leaves out a collection whose description is written in a local file', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { customers: { ...customersFile, description: 'People who buy' } });
+
+        return runStatus(directory, {
+          api: priorityApi({ usageReady: true }),
+          std: [
+            {
+              out: [
+                'Left to do',
+                '  Priority',
+                '    action orders.Release transfer',
+                `    workflow orders.KYC review (${WORKFLOW_ID})`,
+              ].join('\n'),
+            },
+            { not: 'collection customers' },
           ],
         });
       }));
