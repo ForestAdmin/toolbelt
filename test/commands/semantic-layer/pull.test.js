@@ -1135,7 +1135,7 @@ describe('semantic-layer:pull', () => {
       });
     });
 
-    it('removes the files of another project pulled into the folder before', async () => {
+    it('refuses a folder pulled from another project, and keeps its files', async () => {
       expect.hasAssertions();
 
       await inTemporaryDirectory(async directory => {
@@ -1143,31 +1143,16 @@ describe('semantic-layer:pull', () => {
 
         await runPull(directory, {
           commandArgs: ['-p', '3', '--dir', directory, '--collection', 'customers'],
-          api: [
-            () => getEnvironmentListValid(3),
-            () =>
-              serverApi()
-                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
-                .matchHeader('forest-project-id', '3')
-                .reply(200, { roles: null, collections: [{ name: 'customers' }] }),
-            () =>
-              serverApi()
-                .get(`${SEMANTIC_LAYER_PATH}/collections/customers`)
-                .reply(200, customersLayer),
+          std: [
+            {
+              err: `× ${directory} holds a pull of project #2: pull project #3 into another folder.`,
+            },
           ],
-          std: [{ out: '1 collections pulled' }],
+          exitCode: 1,
         });
 
-        expect(fs.readdirSync(directory).sort()).toStrictEqual([
-          '.pull-state.json',
-          'customers.json',
-        ]);
-        expect(readJson(path.join(directory, '.pull-state.json'))).toMatchObject({
-          projectId: 3,
-          collections: { customers: expect.any(Object) },
-        });
-        const state = readJson(path.join(directory, '.pull-state.json'));
-        expect(state.collections.orders).toBeUndefined();
+        expect(readJson(path.join(directory, '.pull-state.json')).projectId).toBe(2);
+        expect(fs.existsSync(path.join(directory, 'orders.json'))).toBe(true);
       });
     });
 

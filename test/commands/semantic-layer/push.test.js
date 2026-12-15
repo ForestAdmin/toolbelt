@@ -944,6 +944,66 @@ describe('semantic-layer:push', () => {
       }));
   });
 
+  describe('when a description emptied in the file was also removed in Forest', () => {
+    it('records it in the pull state, pushes nothing and exits 0', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writeFiles(directory, { ...ordersFile, fields: { id: '', status: '' } });
+
+        await runPush(directory, {
+          args: ['--yes'],
+          api: statusApi({
+            ...ordersLayer,
+            fields: { ...ordersLayer.fields, status: neverDescribed },
+          }),
+          std: [{ out: 'No local change to push.' }],
+        });
+
+        const state = JSON.parse(fs.readFileSync(path.join(directory, '.pull-state.json'), 'utf8'));
+        expect(state.collections.orders['field/status']).toStrictEqual({
+          versionId: null,
+          text: '',
+        });
+      });
+    });
+  });
+
+  describe('when the server refuses some writes of the batch', () => {
+    it('names each refused element with its reason and exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runPush(directory, {
+          args: ['--yes'],
+          api: [
+            ...statusApi(),
+            batchApi(
+              [idWrite, statusWrite, workflowWrite],
+              [
+                422,
+                {
+                  errors: [
+                    {
+                      detail: 'Some writes of this batch are invalid',
+                      meta: { invalid: [{ element: workflowElement, reason: 'notFound' }] },
+                    },
+                  ],
+                },
+              ],
+            ),
+          ],
+          std: [
+            {
+              err: `orders › workflow KYC review (${WORKFLOW_ID}): not found in the production environment, or your role cannot reach it.`,
+            },
+            { err: 'Some writes of this batch are invalid (HTTP 422)' },
+          ],
+          exitCode: 1,
+        });
+      }));
+  });
+
   describe('when there are more than 1000 local changes', () => {
     it('sends them in batches of 1000', async () => {
       expect.hasAssertions();

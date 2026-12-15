@@ -79,6 +79,8 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     const interactive = Boolean(process.stdin.isTTY);
     const isPartialPull = Boolean(flags.collection) || flags.todo;
     const previousState = this.readPreviousState(flags.dir, isPartialPull);
+    if (isPartialPull) this.exitIfAnotherProject(flags.dir, previousState, flags.projectId);
+
     const requestedProjectId = flags.projectId ?? previousState?.projectId;
 
     if (!interactive && requestedProjectId === undefined) {
@@ -189,6 +191,19 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     }
 
     return previousState;
+  }
+
+  private exitIfAnotherProject(
+    directory: string,
+    previousState: PullState | null,
+    projectId: number | undefined,
+  ): void {
+    if (previousState && projectId !== undefined && projectId !== previousState.projectId) {
+      this.logger.error(
+        `${directory} holds a pull of project #${previousState.projectId}: pull project #${projectId} into another folder.`,
+      );
+      this.exit(1);
+    }
   }
 
   private exitIfPullStateMissing(

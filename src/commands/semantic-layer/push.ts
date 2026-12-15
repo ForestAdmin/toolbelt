@@ -13,6 +13,7 @@ import AbstractSemanticLayerCommand from '../../abstract-semantic-layer-command'
 import { describeChange, toJsonElement } from '../../services/semantic-layer-check';
 import {
   DEFAULT_DIRECTORY,
+  MAX_DESCRIPTION_LENGTH,
   recordPushed,
   writePullState,
 } from '../../services/semantic-layer-files';
@@ -45,12 +46,31 @@ function isSameElement(left: SemanticLayerElement, right: SemanticLayerElement):
   );
 }
 
-function batchConflictsOf(error: unknown): BatchConflict[] | undefined {
+type InvalidWrite = { element: SemanticLayerElement; reason: string };
+
+const INVALID_WRITE_MESSAGES: Record<string, string> = {
+  notFound: 'not found in the production environment, or your role cannot reach it.',
+  emptyText: 'empty description.',
+  tooLong: `over the limit of ${MAX_DESCRIPTION_LENGTH} characters.`,
+  duplicate: 'written twice in the same push.',
+};
+
+function errorMetaOf(
+  error: unknown,
+): { conflicts?: BatchConflict[]; invalid?: InvalidWrite[] } | undefined {
   const { response } = error as {
-    response?: { body?: { errors?: Array<{ meta?: { conflicts?: BatchConflict[] } }> } };
+    response?: {
+      body?: {
+        errors?: Array<{ meta?: { conflicts?: BatchConflict[]; invalid?: InvalidWrite[] } }>;
+      };
+    };
   };
 
-  return response?.body?.errors?.[0]?.meta?.conflicts;
+  return response?.body?.errors?.[0]?.meta;
+}
+
+function batchConflictsOf(error: unknown): BatchConflict[] | undefined {
+  return errorMetaOf(error)?.conflicts;
 }
 
 function refusedChanges(
@@ -81,6 +101,25 @@ function isConflict({ text, pulledVersionId, description }: LocalChange): boolea
   return description.versionId !== pulledVersionId && description.text !== text;
 }
 
+function recordEmptiedOnBothSides(
+  directory: string,
+  state: PullState,
+  localChanges: LocalChange[],
+  dryRun: boolean,
+): void {
+  if (dryRun) return;
+
+  const emptiedOnBothSides = localChanges.filter(
+    ({ text, description }) => !text.trim() && !description.text,
+  );
+  if (!emptiedOnBothSides.length) return;
+
+  emptiedOnBothSides.forEach(({ element, description, text }) =>
+    recordPushed(state, element, { ...description, text }),
+  );
+  writePullState(directory, state);
+}
+
 export default class SemanticLayerPushCommand extends AbstractSemanticLayerCommand {
   private readonly inquirer: { prompt(questions: unknown): Promise<{ confirm: boolean }> };
 
@@ -102,7 +141,7 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
     yes: Flags.boolean({
       char: 'y',
       description:
-        'Push without asking. Descriptions changed in Forest since the pull are never overwritten.',
+        'Push without asking. Descriptions changed in Forest since the pull are never overwritten: in a terminal they are skipped, without one nothing is pushed.',
     }),
     json: Flags.boolean({
       description: 'Print the result as JSON.',
@@ -131,6 +170,8 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
     );
 
     if (report.problems.length) this.exitOnProblems(flags.json, dryRun, report.problems);
+
+    recordEmptiedOnBothSides(flags.dir, state, report.localChanges, dryRun);
 
     // An emptied description is either a problem above or one Forest never had: nothing to send.
     const changes = report.localChanges.filter(({ text }) => text.trim());
@@ -240,6 +281,7 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
     if (status !== 409 || !conflicts) {
       if (pushedBefore)
         this.logger.warn(`${pushedBefore} descriptions were pushed before this error.`);
+      this.logInvalidWrites(errorMetaOf(error)?.invalid ?? [], batch, writes);
       return this.failOnApiError(error, 'An element was removed from the production environment.');
     }
 
@@ -255,6 +297,19 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
     );
 
     return this.exit(1);
+  }
+
+  private logInvalidWrites(
+    invalid: InvalidWrite[],
+    batch: LocalChange[],
+    writes: SemanticLayerWrite[],
+  ): void {
+    invalid.forEach(({ element, reason }) => {
+      const index = writes.findIndex(write => isSameElement(write.element, element));
+      const label =
+        index < 0 ? element.elementName ?? element.collectionName : batch[index].element.label;
+      this.logger.error(`${label}: ${INVALID_WRITE_MESSAGES[reason] ?? reason}`);
+    });
   }
 
   private logChanges(changes: LocalChange[], conflicts: LocalChange[]): void {

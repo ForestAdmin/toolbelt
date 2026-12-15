@@ -71,9 +71,8 @@ export function compareWithForest(
   const current = serverElements(file.collection, layer);
   const currentByKey = new Map(current.map(entry => [entry.element.key, entry]));
 
-  fileElements(file).forEach(({ element, text }) => {
-    const server = currentByKey.get(element.key);
-    if (!server) {
+  fileElements(file).forEach(({ element }) => {
+    if (!currentByKey.has(element.key)) {
       report.problems.push(
         unknownElementProblem(
           fileName,
@@ -81,16 +80,6 @@ export function compareWithForest(
           current.map(entry => entry.element),
         ),
       );
-
-      return;
-    }
-
-    if (text.length > MAX_DESCRIPTION_LENGTH) {
-      report.problems.push({
-        file: fileName,
-        element,
-        message: `${text.length} characters, over the limit of ${MAX_DESCRIPTION_LENGTH}.`,
-      });
     }
   });
 
@@ -104,7 +93,17 @@ export function compareWithForest(
         report.problems.push({
           file: fileName,
           element,
-          message: 'emptied while Forest has a description. The CLI does not remove descriptions.',
+          message: `${
+            texts.has(element.key) ? 'emptied' : 'removed from the file'
+          } while Forest has a description. The CLI does not remove descriptions.`,
+        });
+      }
+
+      if (text.length > MAX_DESCRIPTION_LENGTH) {
+        report.problems.push({
+          file: fileName,
+          element,
+          message: `${text.length} characters, over the limit of ${MAX_DESCRIPTION_LENGTH}.`,
         });
       }
 

@@ -305,6 +305,15 @@ export function readPullState(directory: string): PullState | null {
     throw new Error(`${statePath} is not valid JSON.`);
   }
 
+  if (
+    !isObject(state) ||
+    !Number.isInteger(state.projectId) ||
+    !isObject(state.collections) ||
+    (state.omitted !== undefined && !isObject(state.omitted))
+  ) {
+    throw new Error(`${statePath} is not a pull state.`);
+  }
+
   // Collection names come from the server: `constructor` must not resolve on the prototype.
   return {
     ...state,

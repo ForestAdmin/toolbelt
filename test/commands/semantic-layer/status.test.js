@@ -380,6 +380,30 @@ describe('semantic-layer:status', () => {
       }));
   });
 
+  describe('when a text over 2,000 characters is unchanged since the pull', () => {
+    it('does not list it as a problem', () =>
+      inTemporaryDirectory(async directory => {
+        const longText = 'a'.repeat(2001);
+        writeFiles(directory, { orders: { ...ordersFile, description: longText } });
+        const state = {
+          ...pullState,
+          collections: {
+            ...pullState.collections,
+            orders: {
+              ...pullState.collections.orders,
+              collection: { versionId: 10, text: longText },
+            },
+          },
+        };
+        fs.writeFileSync(path.join(directory, '.pull-state.json'), JSON.stringify(state));
+
+        return runStatus(directory, {
+          api: statusApi({ orders: { ...ordersLayer, collection: described(longText, 10) } }),
+          std: [{ out: ['Problems', '  None.'].join('\n') }],
+        });
+      }));
+  });
+
   describe('when a file is not valid JSON', () => {
     it('lists it as a problem, does not read its collection and exits 1', () =>
       inTemporaryDirectory(directory => {
@@ -513,6 +537,26 @@ describe('semantic-layer:status', () => {
       }));
   });
 
+  describe('when .pull-state.json is not a pull state', () => {
+    it('names the file, calls no API and exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+        fs.writeFileSync(path.join(directory, '.pull-state.json'), 'null');
+
+        return runStatus(directory, {
+          std: [
+            {
+              err: `× ${path.join(
+                directory,
+                '.pull-state.json',
+              )} is not a pull state. Run semantic-layer:pull to write it again.`,
+            },
+          ],
+          exitCode: 1,
+        });
+      }));
+  });
+
   describe('when the folder holds no pull', () => {
     it('calls no API and exits 1', () =>
       inTemporaryDirectory(directory =>
@@ -599,7 +643,7 @@ describe('semantic-layer:status', () => {
           api: statusApi(),
           std: [
             {
-              out: 'orders › field status: emptied while Forest has a description. The CLI does not remove descriptions.',
+              out: 'orders › field status: removed from the file while Forest has a description. The CLI does not remove descriptions.',
             },
           ],
           exitCode: 1,
