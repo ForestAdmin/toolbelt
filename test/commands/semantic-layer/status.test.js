@@ -131,11 +131,87 @@ const cardsCoverage = {
 
 const serverApi = () => nock('http://localhost:3001');
 
-const coverageApi = (collections = [ordersCoverage, customersCoverage, cardsCoverage]) =>
+const coverageApi = (
+  collections = [ordersCoverage, customersCoverage, cardsCoverage],
+  { usageReady = true, canWriteDescriptions = true } = {},
+) =>
   serverApi()
     .get(`${SEMANTIC_LAYER_PATH}/coverage`)
     .matchHeader('forest-project-id', '2')
-    .reply(200, { roles: null, canWriteDescriptions: true, collections });
+    .reply(200, { roles: null, canWriteDescriptions, usageReady, collections });
+
+const withPriorityReasons = [
+  {
+    ...ordersCoverage,
+    usage: 40,
+    actions: [
+      { name: 'Release transfer', status: 'todo', usage: 30, usedEveryDay: true },
+      { name: 'Cancel', status: 'todo', usage: 99 },
+      { name: 'Approve', status: 'todo', usage: 30, usedEveryDay: true },
+      { name: 'Refund', status: 'todo', usage: 70, lookAlikes: [] },
+      { name: 'Archive', status: 'todo', usedEveryDay: true },
+    ],
+    workflows: [
+      {
+        id: WORKFLOW_ID,
+        name: 'KYC review',
+        status: 'todo',
+        usage: 5,
+        lookAlikes: [{ name: 'Release transfer', collectionName: 'orders', workflowId: null }],
+      },
+    ],
+  },
+  { ...customersCoverage, usage: 50, usedEveryDay: true },
+  { ...cardsCoverage, usage: 90, usedEveryDay: true },
+  {
+    name: 'invoices',
+    status: 'partial',
+    usage: 80,
+    usedEveryDay: true,
+    counts: {
+      collection: count(0, 1),
+      fields: count(1, 2),
+      actions: count(0, 0),
+      workflows: count(0, 0),
+    },
+    fields: [
+      { name: 'total', status: 'described' },
+      { name: 'paidAt', status: 'todo' },
+    ],
+    actions: [],
+    workflows: [],
+  },
+];
+
+const priorityApi = (coverageOptions, collections = withPriorityReasons) => [
+  () => getEnvironmentListValid(),
+  () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, ordersLayer),
+  () => serverApi().get(`${COLLECTIONS_PATH}/customers`).reply(200, customersLayer),
+  () => coverageApi(collections, coverageOptions),
+];
+
+const orderedLikeThePage = [
+  {
+    ...ordersCoverage,
+    actions: [
+      { name: 'Step 10', status: 'todo', usage: 10, usedEveryDay: true },
+      { name: 'Step 2', status: 'todo', usage: 10, usedEveryDay: true },
+      { name: 'Beta', status: 'todo', usage: 20, usedEveryDay: true },
+      { name: 'Alpha', status: 'todo', usage: 50, usedEveryDay: true },
+      {
+        name: 'Gamma',
+        status: 'todo',
+        usage: 1,
+        lookAlikes: [{ name: 'Alpha', collectionName: 'orders', workflowId: null }],
+      },
+      { name: 'Paid', status: 'described', usage: 99, usedEveryDay: true },
+    ],
+    workflows: [
+      { id: WORKFLOW_ID, name: 'KYC review', status: 'described', usage: 99, usedEveryDay: true },
+    ],
+  },
+  customersCoverage,
+];
 
 const statusApi = ({ orders = ordersLayer, customers = customersLayer } = {}) => [
   () => getEnvironmentListValid(),
@@ -377,6 +453,7 @@ describe('semantic-layer:status', () => {
                   },
                 ],
                 localChanges: [{ collection: 'customers', type: 'collection', name: 'customers' }],
+                priority: [],
                 leftToDo: [
                   {
                     collection: 'orders',
@@ -576,6 +653,21 @@ describe('semantic-layer:status', () => {
           std: [{ out: ['Left to do', '  None.'].join('\n') }, { not: 'cards' }],
         });
       }));
+
+    it('lists none under "Left to do", with no priority line, when usage is not ready', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          api: [
+            () => getEnvironmentListValid(),
+            () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, ordersLayer),
+            () => serverApi().get(`${COLLECTIONS_PATH}/customers`).reply(200, customersLayer),
+            () => coverageApi([cardsCoverage], { usageReady: false }),
+          ],
+          std: [{ out: ['Left to do', '  None.'].join('\n') }, { not: 'Priority unavailable' }],
+        });
+      }));
   });
 
   describe('when the pull left out elements that have a description', () => {
@@ -717,6 +809,7 @@ describe('semantic-layer:status', () => {
                 problems: [],
                 changedInForest: [],
                 localChanges: [{ collection: 'customers', type: 'collection', name: 'customers' }],
+                priority: [],
                 leftToDo: [
                   {
                     collection: 'orders',
@@ -785,6 +878,253 @@ describe('semantic-layer:status', () => {
                 '    description',
               ].join('\n'),
             },
+          ],
+        });
+      }));
+  });
+  describe('when the coverage gives priority reasons and usage is ready', () => {
+    it('opens "Left to do" with the priority elements, most used first, and only those', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          api: priorityApi({ usageReady: true }),
+          std: [
+            {
+              out: [
+                'Left to do',
+                '  Priority',
+                '    collection customers',
+                '    action orders.Approve',
+                '    action orders.Release transfer',
+                `    workflow orders.KYC review (${WORKFLOW_ID})`,
+                '    action orders.Archive',
+                '  orders: Partly described, 1 of 2 fields described',
+              ].join('\n'),
+            },
+            { not: 'collection invoices' },
+            { not: 'action orders.Refund' },
+            { not: 'action orders.Cancel' },
+          ],
+        });
+      }));
+
+    it('lists them under "priority" with --json', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          commandArgs: ['--dir', directory, '--json'],
+          api: priorityApi({ usageReady: true }),
+          std: [
+            {
+              out: {
+                problems: [],
+                changedInForest: [],
+                localChanges: [],
+                priority: [
+                  { collection: 'customers', type: 'collection', name: 'customers' },
+                  { collection: 'orders', type: 'action', name: 'Approve' },
+                  { collection: 'orders', type: 'action', name: 'Release transfer' },
+                  { collection: 'orders', type: 'workflow', name: 'KYC review', id: WORKFLOW_ID },
+                  { collection: 'orders', type: 'action', name: 'Archive' },
+                ],
+                leftToDo: [
+                  {
+                    collection: 'orders',
+                    status: 'partial',
+                    fields: { described: 1, total: 2 },
+                    todo: {
+                      description: false,
+                      fields: ['id'],
+                      actions: ['Release transfer', 'Cancel', 'Approve', 'Refund', 'Archive'],
+                      workflows: [{ id: WORKFLOW_ID, name: 'KYC review' }],
+                    },
+                  },
+                  {
+                    collection: 'customers',
+                    status: 'todo',
+                    fields: { described: 0, total: 1 },
+                    todo: { description: true, fields: ['email'], actions: [], workflows: [] },
+                  },
+                  {
+                    collection: 'invoices',
+                    status: 'partial',
+                    fields: { described: 1, total: 2 },
+                    todo: { description: true, fields: ['paidAt'], actions: [], workflows: [] },
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      }));
+
+    it('leaves out an element described in a local file', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, {
+          orders: { ...ordersFile, actions: { 'Release transfer': 'Sends the money' } },
+        });
+
+        return runStatus(directory, {
+          api: priorityApi({ usageReady: true }),
+          std: [
+            {
+              out: [
+                'Left to do',
+                '  Priority',
+                '    collection customers',
+                '    action orders.Approve',
+                `    workflow orders.KYC review (${WORKFLOW_ID})`,
+                '    action orders.Archive',
+              ].join('\n'),
+            },
+          ],
+        });
+      }));
+    it('leaves out a collection whose description is written in a local file', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { customers: { ...customersFile, description: 'People who buy' } });
+
+        return runStatus(directory, {
+          api: priorityApi({ usageReady: true }),
+          std: [
+            {
+              out: [
+                'Left to do',
+                '  Priority',
+                '    action orders.Approve',
+                '    action orders.Release transfer',
+                `    workflow orders.KYC review (${WORKFLOW_ID})`,
+                '    action orders.Archive',
+              ].join('\n'),
+            },
+            { not: 'collection customers' },
+          ],
+        });
+      }));
+
+    it('leaves out a workflow whose description is written in a local file', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, {
+          orders: {
+            ...ordersFile,
+            workflows: { [WORKFLOW_ID]: { name: 'KYC review', description: 'Checks identity' } },
+          },
+        });
+
+        return runStatus(directory, {
+          api: priorityApi({ usageReady: true }),
+          std: [
+            {
+              out: [
+                '  Priority',
+                '    collection customers',
+                '    action orders.Approve',
+                '    action orders.Release transfer',
+                '    action orders.Archive',
+              ].join('\n'),
+            },
+            { not: 'workflow orders.KYC review' },
+          ],
+        });
+      }));
+  });
+
+  describe('when usage is not ready', () => {
+    it('says priority is unavailable because usage is not ready yet', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          api: priorityApi({ usageReady: false }),
+          std: [
+            {
+              out: [
+                'Left to do',
+                '  Priority unavailable: usage is not ready yet',
+                '  orders:',
+              ].join('\n'),
+            },
+            { not: '    collection customers' },
+          ],
+        });
+      }));
+
+    it('returns "priority" as null with --json', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          commandArgs: ['--dir', directory, '--json'],
+          api: priorityApi({ usageReady: false }),
+          std: [{ out: '"priority": null' }],
+        });
+      }));
+  });
+
+  describe('when the coverage leaves out usageReady and canWriteDescriptions', () => {
+    it('returns "priority" as null with --json', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          commandArgs: ['--dir', directory, '--json'],
+          api: [
+            ...priorityApi().slice(0, 3),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .matchHeader('forest-project-id', '2')
+                .reply(200, { roles: null, collections: withPriorityReasons }),
+          ],
+          std: [{ out: '"priority": null' }],
+        });
+      }));
+  });
+
+  describe('when priority elements look alike, tie on usage or are already described', () => {
+    it('orders them like the page and leaves out the described ones', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          api: priorityApi({ usageReady: true }, orderedLikeThePage),
+          std: [
+            {
+              out: [
+                '  Priority',
+                '    action orders.Alpha',
+                '    action orders.Gamma',
+                '    action orders.Beta',
+                '    action orders.Step 2',
+                '    action orders.Step 10',
+                '  orders:',
+              ].join('\n'),
+            },
+            { not: 'action orders.Paid' },
+            { not: 'workflow orders.KYC review' },
+          ],
+        });
+      }));
+  });
+
+  describe('when the user cannot write descriptions', () => {
+    it('says priority is unavailable because the user cannot write descriptions', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          api: priorityApi({ usageReady: true, canWriteDescriptions: false }),
+          std: [
+            {
+              out: [
+                'Left to do',
+                '  Priority unavailable: you cannot write descriptions',
+                '  orders:',
+              ].join('\n'),
+            },
+            { not: '    collection customers' },
           ],
         });
       }));

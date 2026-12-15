@@ -1,5 +1,10 @@
 import type { Report } from '../../services/semantic-layer-check';
-import type { CollectionCoverage } from '../../services/semantic-layer-manager';
+import type {
+  CollectionCoverage,
+  Coverage,
+  LookAlike,
+  PriorityReasons,
+} from '../../services/semantic-layer-manager';
 
 import { Flags } from '@oclif/core';
 
@@ -59,6 +64,126 @@ function describeLeftToDo({ collection, status, fields, todo }: LeftToDo): strin
   ];
 }
 
+type PriorityElement = {
+  collection: string;
+  type: 'collection' | 'action' | 'workflow';
+  name: string;
+  id?: string;
+};
+
+const isPriority = ({ usedEveryDay, lookAlikes }: PriorityReasons) =>
+  usedEveryDay === true || Boolean(lookAlikes?.length);
+
+type PriorityCandidate = { reasons: PriorityReasons; element: PriorityElement };
+
+const byName = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+
+const keyOf = ({ collection, type, name, id }: PriorityElement) =>
+  type === 'workflow' ? `workflow/${id}` : `${type}/${type === 'action' ? collection : ''}/${name}`;
+
+const lookAlikeKey = (type: PriorityElement['type'], lookAlike: LookAlike) =>
+  type === 'workflow'
+    ? `workflow/${lookAlike.workflowId}`
+    : `${type}/${type === 'action' ? lookAlike.collectionName : ''}/${lookAlike.name}`;
+
+const looksLike = (candidate: PriorityCandidate, other: PriorityCandidate) =>
+  (candidate.reasons.lookAlikes ?? []).some(
+    lookAlike => lookAlikeKey(candidate.element.type, lookAlike) === keyOf(other.element),
+  );
+
+function withLookAlikesNext(candidates: PriorityCandidate[]): PriorityCandidate[] {
+  const placed = new Set<PriorityCandidate>();
+
+  candidates.forEach(candidate => {
+    const group = [candidate];
+
+    for (let index = 0; index < group.length; index += 1) {
+      const current = group[index];
+
+      if (!placed.has(current)) {
+        placed.add(current);
+        group.push(
+          ...candidates.filter(
+            other => !placed.has(other) && (looksLike(current, other) || looksLike(other, current)),
+          ),
+        );
+      }
+    }
+  });
+
+  return [...placed];
+}
+
+function priorityElements(coverage: Coverage, report: Report): PriorityElement[] | null {
+  if (!coverage.canWriteDescriptions || !coverage.usageReady) return null;
+
+  const ranked = coverage.collections
+    .flatMap(collectionCoverage => {
+      const { name: collection } = collectionCoverage;
+      const describedLocally = describedLocallyIn(report, collection);
+      const left = elementsLeftToDo(collectionCoverage, describedLocally);
+      const isCollectionToDo =
+        collectionCoverage.status === 'todo' && !describedLocally.has('collection');
+      const candidates: PriorityCandidate[] = [
+        ...(isCollectionToDo
+          ? [
+              {
+                reasons: collectionCoverage,
+                element: { collection, type: 'collection' as const, name: collection },
+              },
+            ]
+          : []),
+        ...collectionCoverage.actions
+          .filter(({ name }) => left.actions.includes(name))
+          .map(action => ({
+            reasons: action,
+            element: { collection, type: 'action' as const, name: action.name },
+          })),
+        ...collectionCoverage.workflows
+          .filter(({ id }) => left.workflows.some(workflow => workflow.id === id))
+          .map(workflow => ({
+            reasons: workflow,
+            element: {
+              collection,
+              type: 'workflow' as const,
+              name: workflow.name,
+              id: workflow.id,
+            },
+          })),
+      ];
+
+      return candidates.filter(({ reasons }) => isPriority(reasons));
+    })
+    .sort(
+      (a, b) =>
+        (b.reasons.usage ?? 0) - (a.reasons.usage ?? 0) ||
+        byName.compare(a.element.name, b.element.name),
+    );
+
+  return withLookAlikesNext(ranked).map(({ element }) => element);
+}
+
+function describePriority(priority: PriorityElement[] | null, coverage: Coverage): string[] {
+  if (!priority) {
+    return [
+      coverage.canWriteDescriptions
+        ? 'Priority unavailable: usage is not ready yet'
+        : 'Priority unavailable: you cannot write descriptions',
+    ];
+  }
+
+  if (!priority.length) return [];
+
+  return [
+    'Priority',
+    ...priority.map(({ collection, type, name, id }) =>
+      type === 'collection'
+        ? `  collection ${name}`
+        : `  ${type} ${collection}.${name}${id ? ` (${id})` : ''}`,
+    ),
+  ];
+}
+
 export default class SemanticLayerStatusCommand extends AbstractSemanticLayerCommand {
   static override description =
     'Compare the files written by semantic-layer:pull with the pull and with the production environment now.';
@@ -80,14 +205,15 @@ export default class SemanticLayerStatusCommand extends AbstractSemanticLayerCom
   protected async runAuthenticated(): Promise<void> {
     const { flags } = await this.parse(SemanticLayerStatusCommand);
     const { manager, report } = await this.checkPull(flags.dir, flags.projectId);
-    let coverage: CollectionCoverage[];
+    let fullCoverage: Coverage;
     try {
-      ({ collections: coverage } = await manager.getCoverage());
+      fullCoverage = await manager.getCoverage();
     } catch (error) {
       this.failOnApiError(error, 'The production environment was removed: run the command again.');
     }
 
-    const leftToDo = coverage
+    const priority = priorityElements(fullCoverage, report);
+    const leftToDo = fullCoverage.collections
       .filter(isCollectionLeftToDo)
       .map(collectionCoverage =>
         toLeftToDo(collectionCoverage, describedLocallyIn(report, collectionCoverage.name)),
@@ -109,6 +235,7 @@ export default class SemanticLayerStatusCommand extends AbstractSemanticLayerCom
               updatedAt: description.updatedAt,
             })),
             localChanges: report.localChanges.map(({ element }) => toJsonElement(element)),
+            priority,
             leftToDo,
           },
           null,
@@ -125,7 +252,12 @@ export default class SemanticLayerStatusCommand extends AbstractSemanticLayerCom
         'Local changes',
         report.localChanges.map(({ element }) => element.label),
       );
-      this.logListSection('Left to do', leftToDo.flatMap(describeLeftToDo));
+      this.logListSection(
+        'Left to do',
+        leftToDo.length
+          ? [...describePriority(priority, fullCoverage), ...leftToDo.flatMap(describeLeftToDo)]
+          : [],
+      );
     }
 
     if (report.problems.length) this.exit(1);

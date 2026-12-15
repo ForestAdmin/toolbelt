@@ -21,13 +21,22 @@ type CoverageStatus = 'todo' | 'described';
 
 type Count = { described: number; total: number };
 
-export type CollectionCoverage = {
+export type LookAlike = { name: string; collectionName: string | null; workflowId: string | null };
+export type PriorityReasons = { usedEveryDay?: boolean; lookAlikes?: LookAlike[]; usage?: number };
+
+export type CollectionCoverage = PriorityReasons & {
   name: string;
   status: 'todo' | 'partial' | 'described';
   counts: { collection: Count; fields: Count; actions: Count; workflows: Count };
   fields: Array<{ name: string; status: CoverageStatus }>;
-  actions: Array<{ name: string; status: CoverageStatus }>;
-  workflows: Array<{ id: string; name: string; status: CoverageStatus }>;
+  actions: Array<PriorityReasons & { name: string; status: CoverageStatus }>;
+  workflows: Array<PriorityReasons & { id: string; name: string; status: CoverageStatus }>;
+};
+
+export type Coverage = {
+  canWriteDescriptions?: boolean;
+  usageReady?: boolean;
+  collections: CollectionCoverage[];
 };
 
 export type SemanticLayerElement = {
@@ -74,7 +83,7 @@ export default class SemanticLayerManager {
     return response.body;
   }
 
-  async getCoverage(): Promise<{ collections: CollectionCoverage[] }> {
+  async getCoverage(): Promise<Coverage> {
     const response = await this.request('get', 'coverage').send();
 
     return response.body;

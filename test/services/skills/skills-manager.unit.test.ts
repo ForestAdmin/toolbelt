@@ -95,6 +95,7 @@ const BUNDLE_SKILLS: Record<string, string[]> = {
     'workflows',
   ],
   'forest-code': ['forest-code', 'forest-legacy'],
+  'forest-semantic-layer': ['semantic-layer'],
 };
 
 function fakeMarketplace(root: string): string {
@@ -600,6 +601,17 @@ describe('skills-manager', () => {
       expect(failed).toStrictEqual([]);
     });
 
+    it('installs the Semantic Layer plugin with the other Forest plugins (Claude Code)', () => {
+      expect.assertions(1);
+      mockCli();
+      installPlugins('claude');
+      expect(spawnSync).toHaveBeenCalledWith(
+        'claude',
+        ['plugin', 'install', 'forest-semantic-layer@forest-admin-ai', '--scope', 'project'],
+        expect.anything(),
+      );
+    });
+
     it('uses codex own verbs (`plugin add`, no project scope) and passes a non-default ref', () => {
       expect.assertions(2);
       mockCli();
@@ -646,7 +658,9 @@ describe('skills-manager', () => {
       mockCli({ failing: new RegExp(`install ${FOREST_PLUGINS[1]}@`) });
       const { installed, failed } = installPlugins('claude');
       expect(failed).toStrictEqual([FOREST_PLUGINS[1]]);
-      expect(installed).toStrictEqual([FOREST_PLUGINS[0], FOREST_PLUGINS[2]]);
+      expect(installed).toStrictEqual(
+        FOREST_PLUGINS.filter(plugin => plugin !== FOREST_PLUGINS[1]),
+      );
     });
 
     it('pulls the Claude Code catalog, then installs and updates every plugin at project scope', () => {
