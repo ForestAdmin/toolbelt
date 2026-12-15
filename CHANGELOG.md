@@ -1,3 +1,10 @@
+# [5.34.0](https://github.com/ForestAdmin/toolbelt/compare/v5.33.0...v5.34.0) (2026-12-15)
+
+
+### Features
+
+* **semantic-layer:** list priority elements in status and install the Semantic Layer skill ([#878](https://github.com/ForestAdmin/toolbelt/issues/878)) ([5f60280](https://github.com/ForestAdmin/toolbelt/commit/5f602806e466fa27c5f363be0c6d5302a2291f39))
+
 # [5.33.0](https://github.com/ForestAdmin/toolbelt/compare/v5.32.0...v5.33.0) (2026-12-11)
 
 
