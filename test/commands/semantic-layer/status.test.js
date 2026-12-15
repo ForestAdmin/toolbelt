@@ -653,6 +653,21 @@ describe('semantic-layer:status', () => {
           std: [{ out: ['Left to do', '  None.'].join('\n') }, { not: 'cards' }],
         });
       }));
+
+    it('lists none under "Left to do", with no priority line, when usage is not ready', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runStatus(directory, {
+          api: [
+            () => getEnvironmentListValid(),
+            () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, ordersLayer),
+            () => serverApi().get(`${COLLECTIONS_PATH}/customers`).reply(200, customersLayer),
+            () => coverageApi([cardsCoverage], { usageReady: false }),
+          ],
+          std: [{ out: ['Left to do', '  None.'].join('\n') }, { not: 'Priority unavailable' }],
+        });
+      }));
   });
 
   describe('when the pull left out elements that have a description', () => {
@@ -1017,7 +1032,7 @@ describe('semantic-layer:status', () => {
   });
 
   describe('when usage is not ready', () => {
-    it('lists no priority group', () =>
+    it('says priority is unavailable because usage is not ready yet', () =>
       inTemporaryDirectory(directory => {
         writeFiles(directory);
 
@@ -1095,7 +1110,7 @@ describe('semantic-layer:status', () => {
   });
 
   describe('when the user cannot write descriptions', () => {
-    it('lists no priority group', () =>
+    it('says priority is unavailable because the user cannot write descriptions', () =>
       inTemporaryDirectory(directory => {
         writeFiles(directory);
 

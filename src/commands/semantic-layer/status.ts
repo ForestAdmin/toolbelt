@@ -252,10 +252,12 @@ export default class SemanticLayerStatusCommand extends AbstractSemanticLayerCom
         'Local changes',
         report.localChanges.map(({ element }) => element.label),
       );
-      this.logListSection('Left to do', [
-        ...describePriority(priority, fullCoverage),
-        ...leftToDo.flatMap(describeLeftToDo),
-      ]);
+      this.logListSection(
+        'Left to do',
+        leftToDo.length
+          ? [...describePriority(priority, fullCoverage), ...leftToDo.flatMap(describeLeftToDo)]
+          : [],
+      );
     }
 
     if (report.problems.length) this.exit(1);
