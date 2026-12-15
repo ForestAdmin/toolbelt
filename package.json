@@ -144,6 +144,7 @@
     "mongodb/mongodb-connection-string-url": "^3.0.2",
     "filelist": "^2.0.2",
     "fast-xml-parser": "^5.7.0",
-    "minimatch": "^11.0.1"
+    "minimatch": "^11.0.10",
+    "cross-spawn": "^7.1.1"
   }
 }
