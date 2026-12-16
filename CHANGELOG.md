@@ -1,3 +1,10 @@
+## [5.34.1](https://github.com/ForestAdmin/toolbelt/compare/v5.34.0...v5.34.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **semantic-layer:** close the gaps of pull, push and status ([#879](https://github.com/ForestAdmin/toolbelt/issues/879)) ([3b6ea3d](https://github.com/ForestAdmin/toolbelt/commit/3b6ea3d5b5f5d8ada77ceb462979906d94c73547))
+
 # [5.34.0](https://github.com/ForestAdmin/toolbelt/compare/v5.33.0...v5.34.0) (2026-12-15)
 
 
