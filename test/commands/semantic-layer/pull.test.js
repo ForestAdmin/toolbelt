@@ -1135,7 +1135,7 @@ describe('semantic-layer:pull', () => {
       });
     });
 
-    it('removes the files of another project pulled into the folder before', async () => {
+    it('refuses a folder pulled from another project, and keeps its files', async () => {
       expect.hasAssertions();
 
       await inTemporaryDirectory(async directory => {
@@ -1143,6 +1143,58 @@ describe('semantic-layer:pull', () => {
 
         await runPull(directory, {
           commandArgs: ['-p', '3', '--dir', directory, '--collection', 'customers'],
+          std: [
+            {
+              err: `× ${directory} holds a pull of project #2: pull project #3 into another folder.`,
+            },
+          ],
+          exitCode: 1,
+        });
+
+        expect(readJson(path.join(directory, '.pull-state.json')).projectId).toBe(2);
+        expect(fs.existsSync(path.join(directory, 'orders.json'))).toBe(true);
+      });
+    });
+
+    it('refuses --todo on a folder pulled from another project', () =>
+      inTemporaryDirectory(directory => {
+        writePreviousPull(directory, JSON.stringify(ordersFile));
+
+        return runPull(directory, {
+          commandArgs: ['-p', '3', '--dir', directory, '--todo'],
+          std: [
+            {
+              err: `× ${directory} holds a pull of project #2: pull project #3 into another folder.`,
+            },
+          ],
+          exitCode: 1,
+        });
+      }));
+
+    it('without -p, pulls a collection of the project held by the folder', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writePreviousPull(directory, JSON.stringify(ordersFile));
+
+        await runPull(directory, {
+          commandArgs: ['--dir', directory, '--collection', 'orders'],
+          api: threeCollectionsApi(['orders']),
+          std: [{ out: '1 collections pulled' }],
+        });
+
+        expect(readJson(path.join(directory, '.pull-state.json')).projectId).toBe(2);
+      });
+    });
+
+    it('pulls every collection of another project over the folder, and removes its files', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writePreviousPull(directory, JSON.stringify(ordersFile));
+
+        await runPull(directory, {
+          commandArgs: ['-p', '3', '--dir', directory],
           api: [
             () => getEnvironmentListValid(3),
             () =>
@@ -1162,11 +1214,8 @@ describe('semantic-layer:pull', () => {
           '.pull-state.json',
           'customers.json',
         ]);
-        expect(readJson(path.join(directory, '.pull-state.json'))).toMatchObject({
-          projectId: 3,
-          collections: { customers: expect.any(Object) },
-        });
         const state = readJson(path.join(directory, '.pull-state.json'));
+        expect(state.projectId).toBe(3);
         expect(state.collections.orders).toBeUndefined();
       });
     });

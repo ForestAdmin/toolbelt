@@ -79,6 +79,8 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     const interactive = Boolean(process.stdin.isTTY);
     const isPartialPull = Boolean(flags.collection) || flags.todo;
     const previousState = this.readPreviousState(flags.dir, isPartialPull);
+    if (isPartialPull) this.exitIfAnotherProject(flags.dir, previousState, flags.projectId);
+
     const requestedProjectId = flags.projectId ?? previousState?.projectId;
 
     if (!interactive && requestedProjectId === undefined) {
