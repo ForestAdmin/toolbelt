@@ -14,8 +14,14 @@ function isHidden(command: string, args: string[], index: number): boolean {
   );
 }
 
+function shellQuoted(arg: string): string {
+  return /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`;
+}
+
 export function redact(command: string, args: string[]): string {
-  const shown = args.map((arg, index) => (isHidden(command, args, index) ? '<redacted>' : arg));
+  const shown = args.map((arg, index) =>
+    isHidden(command, args, index) ? '<redacted>' : shellQuoted(arg),
+  );
 
   return `${command} ${shown.join(' ')}`.trim();
 }

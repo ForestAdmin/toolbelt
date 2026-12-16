@@ -1,3 +1,24 @@
+## [5.27.5](https://github.com/ForestAdmin/toolbelt/compare/v5.27.4...v5.27.5) (2026-11-25)
+
+
+### Bug Fixes
+
+* **start:** pass the forest app url to generated demo agents ([#866](https://github.com/ForestAdmin/toolbelt/issues/866)) ([fe12455](https://github.com/ForestAdmin/toolbelt/commit/fe12455feb83e2837e50b0dc7b03d4ffa757bdc0))
+
+## [5.27.4](https://github.com/ForestAdmin/toolbelt/compare/v5.27.3...v5.27.4) (2026-11-25)
+
+
+### Bug Fixes
+
+* **projects:** configure an invited project's environment through its claim ([#868](https://github.com/ForestAdmin/toolbelt/issues/868)) ([486909e](https://github.com/ForestAdmin/toolbelt/commit/486909ef0ccc647d4920f8fb4b9f30e9372303ef))
+
+## [5.27.3](https://github.com/ForestAdmin/toolbelt/compare/v5.27.2...v5.27.3) (2026-11-24)
+
+
+### Bug Fixes
+
+* **start:** keep json below 3 on a rails whose activesupport json 3 breaks ([#854](https://github.com/ForestAdmin/toolbelt/issues/854)) ([0fd13ad](https://github.com/ForestAdmin/toolbelt/commit/0fd13adac3b84e1ecf88e5bce585ab7d682389d1))
+
 ## [5.27.2](https://github.com/ForestAdmin/toolbelt/compare/v5.27.1...v5.27.2) (2026-11-19)
 
 

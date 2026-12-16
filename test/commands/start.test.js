@@ -78,15 +78,49 @@ describe('start', () => {
           { out: '$ npm install' },
           { out: '$ npm run build' },
           { out: '$ forest layout:apply forest-layout.json --with-workflows' },
-          { out: 'Demo back-office live.' },
+          { out: 'Demo back-office live. Open https://app.forestadmin.com/forest-demo-' },
           // Non-interactive: no menu, but never a dead end either.
           { out: 'Connect real data: forest projects:create:sql' },
+        ],
+      });
+    });
+
+    it('opens the configured Forest app for the demo', async () => {
+      expect.hasAssertions();
+
+      await testCli({
+        commandClass: StartCommand,
+        commandArgs: ['--dry-run', '--flow', 'demo'],
+        env: { FOREST_APP_URL: 'https://app.development.forestadmin.com' },
+        std: [
+          {
+            out: 'Demo back-office live. Open https://app.development.forestadmin.com/forest-demo-',
+          },
         ],
       });
     });
   });
 
   describe('demo flow, past --dry-run', () => {
+    it('boots the demo with the same app origin as the printed link', async () => {
+      expect.hasAssertions();
+      resetProcessMocks();
+      const appOrigin = 'https://app.development.forestadmin.com';
+
+      await testCli({
+        commandClass: StartCommand,
+        commandArgs: ['--flow', 'demo'],
+        env: { FOREST_APP_URL: appOrigin },
+        std: [{ out: `Demo back-office live. Open ${appOrigin}/forest-demo-` }],
+      });
+
+      expect(startProcess).toHaveBeenCalledWith(
+        'npm',
+        ['start'],
+        expect.objectContaining({ env: { FOREST_APP_URL: appOrigin } }),
+      );
+    });
+
     it('applies the demo layout without the secret of the .env it was started next to', async () => {
       expect.hasAssertions();
       // Each `forest` step gets this process's environment, and a child's dotenv never overrides
@@ -1194,6 +1228,48 @@ describe('start', () => {
         });
 
         expect(fs.existsSync(INITIALIZER)).toBe(false);
+      });
+    });
+
+    it('keeps json below 3 before the gems on a Rails whose ActiveSupport json 3 breaks', async () => {
+      expect.hasAssertions();
+
+      await testCli({
+        commandClass: StartCommand,
+        commandArgs: ['--dry-run', '--flow', 'inapp', '--stack', 'rails', '--name', 'app'],
+        files: [{ name: 'Gemfile.lock', content: 'GEM\n  specs:\n    activesupport (7.1.6)\n' }],
+        std: [
+          {
+            out:
+              "$ bundle add json --version '< 3'\n  (dry-run — not executed)\n\n" +
+              '$ bundle add forest_admin_agent forest_admin_rails',
+          },
+          { out: 'Forest is live in your app!' },
+        ],
+      });
+    });
+
+    it('escapes an apostrophe in an echoed argument so the shown command runs in a shell', async () => {
+      expect.hasAssertions();
+
+      await testCli({
+        commandClass: StartCommand,
+        commandArgs: ['--dry-run', '--flow', 'inapp', '--stack', 'rails', '--name', "Bob's app"],
+        std: [{ out: "$ forest projects:create:in-app 'Bob'\\''s app' -H http://localhost" }],
+      });
+    });
+
+    it('adds no json constraint on a Rails that json 3 does not break', async () => {
+      expect.hasAssertions();
+
+      await testCli({
+        commandClass: StartCommand,
+        commandArgs: ['--dry-run', '--flow', 'inapp', '--stack', 'rails', '--name', 'app'],
+        files: [{ name: 'Gemfile.lock', content: 'GEM\n  specs:\n    activesupport (8.1.4)\n' }],
+        std: [
+          { out: '$ bundle add forest_admin_agent forest_admin_rails' },
+          { not: 'bundle add json' },
+        ],
       });
     });
 
