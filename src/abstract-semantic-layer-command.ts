@@ -109,12 +109,7 @@ export default abstract class AbstractSemanticLayerCommand extends AbstractAuthe
       this.exit(1);
     }
 
-    if (projectId !== undefined && projectId !== state.projectId) {
-      this.logger.error(
-        `${directory} holds a pull of project #${state.projectId}: pull project #${projectId} into another folder.`,
-      );
-      this.exit(1);
-    }
+    this.exitIfAnotherProject(directory, state, projectId);
 
     const { manager, productionName } = await this.connectToProduction(state.projectId);
     const reports = await mapInBatches(readCollectionFiles(directory), ({ collection, raw }) =>
@@ -122,6 +117,19 @@ export default abstract class AbstractSemanticLayerCommand extends AbstractAuthe
     );
 
     return { manager, productionName, state, report: mergeReports(reports) };
+  }
+
+  protected exitIfAnotherProject(
+    directory: string,
+    state: PullState | null,
+    projectId: number | undefined,
+  ): void {
+    if (state && projectId !== undefined && projectId !== state.projectId) {
+      this.logger.error(
+        `${directory} holds a pull of project #${state.projectId}: pull project #${projectId} into another folder.`,
+      );
+      this.exit(1);
+    }
   }
 
   protected logProblems(problems: Problem[]): void {

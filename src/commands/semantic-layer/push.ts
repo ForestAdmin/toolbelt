@@ -69,6 +69,20 @@ function errorMetaOf(
   return response?.body?.errors?.[0]?.meta;
 }
 
+function invalidWriteProblems(
+  error: unknown,
+  batch: LocalChange[],
+  writes: SemanticLayerWrite[],
+): Problem[] {
+  return (errorMetaOf(error)?.invalid ?? []).map(({ element, reason }) => {
+    const change = batch[writes.findIndex(write => isSameElement(write.element, element))];
+    const message = INVALID_WRITE_MESSAGES[reason] ?? reason;
+    if (!change) return { file: element.elementName ?? element.collectionName, message };
+
+    return { file: `${change.element.collection}.json`, element: change.element, message };
+  });
+}
+
 function batchConflictsOf(error: unknown): BatchConflict[] | undefined {
   return errorMetaOf(error)?.conflicts;
 }
@@ -251,6 +265,7 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
           this.logResultAsJson({
             dryRun: false,
             changes,
+            problems: invalidWriteProblems(error, batch, writes),
             conflicts: refusedChanges(error, batch, writes),
             pushed: changes.slice(0, start),
             batchIds,
@@ -281,7 +296,9 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
     if (status !== 409 || !conflicts) {
       if (pushedBefore)
         this.logger.warn(`${pushedBefore} descriptions were pushed before this error.`);
-      this.logInvalidWrites(errorMetaOf(error)?.invalid ?? [], batch, writes);
+      invalidWriteProblems(error, batch, writes).forEach(({ file, element, message }) =>
+        this.logger.error(`${element?.label ?? file}: ${message}`),
+      );
       return this.failOnApiError(error, 'An element was removed from the production environment.');
     }
 
@@ -297,19 +314,6 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
     );
 
     return this.exit(1);
-  }
-
-  private logInvalidWrites(
-    invalid: InvalidWrite[],
-    batch: LocalChange[],
-    writes: SemanticLayerWrite[],
-  ): void {
-    invalid.forEach(({ element, reason }) => {
-      const index = writes.findIndex(write => isSameElement(write.element, element));
-      const label =
-        index < 0 ? element.elementName ?? element.collectionName : batch[index].element.label;
-      this.logger.error(`${label}: ${INVALID_WRITE_MESSAGES[reason] ?? reason}`);
-    });
   }
 
   private logChanges(changes: LocalChange[], conflicts: LocalChange[]): void {

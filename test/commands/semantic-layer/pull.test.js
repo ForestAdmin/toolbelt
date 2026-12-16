@@ -1156,6 +1156,70 @@ describe('semantic-layer:pull', () => {
       });
     });
 
+    it('refuses --todo on a folder pulled from another project', () =>
+      inTemporaryDirectory(directory => {
+        writePreviousPull(directory, JSON.stringify(ordersFile));
+
+        return runPull(directory, {
+          commandArgs: ['-p', '3', '--dir', directory, '--todo'],
+          std: [
+            {
+              err: `× ${directory} holds a pull of project #2: pull project #3 into another folder.`,
+            },
+          ],
+          exitCode: 1,
+        });
+      }));
+
+    it('without -p, pulls a collection of the project held by the folder', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writePreviousPull(directory, JSON.stringify(ordersFile));
+
+        await runPull(directory, {
+          commandArgs: ['--dir', directory, '--collection', 'orders'],
+          api: threeCollectionsApi(['orders']),
+          std: [{ out: '1 collections pulled' }],
+        });
+
+        expect(readJson(path.join(directory, '.pull-state.json')).projectId).toBe(2);
+      });
+    });
+
+    it('pulls every collection of another project over the folder, and removes its files', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writePreviousPull(directory, JSON.stringify(ordersFile));
+
+        await runPull(directory, {
+          commandArgs: ['-p', '3', '--dir', directory],
+          api: [
+            () => getEnvironmentListValid(3),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .matchHeader('forest-project-id', '3')
+                .reply(200, { roles: null, collections: [{ name: 'customers' }] }),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/collections/customers`)
+                .reply(200, customersLayer),
+          ],
+          std: [{ out: '1 collections pulled' }],
+        });
+
+        expect(fs.readdirSync(directory).sort()).toStrictEqual([
+          '.pull-state.json',
+          'customers.json',
+        ]);
+        const state = readJson(path.join(directory, '.pull-state.json'));
+        expect(state.projectId).toBe(3);
+        expect(state.collections.orders).toBeUndefined();
+      });
+    });
+
     it('with --todo, names a requested collection already described', () =>
       inTemporaryDirectory(directory =>
         runPull(directory, {

@@ -538,10 +538,15 @@ describe('semantic-layer:status', () => {
   });
 
   describe('when .pull-state.json is not a pull state', () => {
-    it('names the file, calls no API and exits 1', () =>
+    it.each([
+      ['null', null],
+      ['an empty object', {}],
+      ['a state without projectId', { collections: {} }],
+      ['a state without collections', { projectId: 2 }],
+    ])('names the file of %s, calls no API and exits 1', (_, content) =>
       inTemporaryDirectory(directory => {
         writeFiles(directory);
-        fs.writeFileSync(path.join(directory, '.pull-state.json'), 'null');
+        fs.writeFileSync(path.join(directory, '.pull-state.json'), JSON.stringify(content));
 
         return runStatus(directory, {
           std: [
@@ -554,7 +559,8 @@ describe('semantic-layer:status', () => {
           ],
           exitCode: 1,
         });
-      }));
+      }),
+    );
   });
 
   describe('when the folder holds no pull', () => {

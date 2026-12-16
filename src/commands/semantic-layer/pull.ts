@@ -193,19 +193,6 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     return previousState;
   }
 
-  private exitIfAnotherProject(
-    directory: string,
-    previousState: PullState | null,
-    projectId: number | undefined,
-  ): void {
-    if (previousState && projectId !== undefined && projectId !== previousState.projectId) {
-      this.logger.error(
-        `${directory} holds a pull of project #${previousState.projectId}: pull project #${projectId} into another folder.`,
-      );
-      this.exit(1);
-    }
-  }
-
   private exitIfPullStateMissing(
     directory: string,
     previousState: PullState | null,

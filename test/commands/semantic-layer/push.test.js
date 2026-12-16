@@ -969,6 +969,27 @@ describe('semantic-layer:push', () => {
     });
   });
 
+  describe('when a description emptied in the file was also removed in Forest, with --dry-run', () => {
+    it('leaves the pull state untouched', async () => {
+      expect.hasAssertions();
+
+      await inTemporaryDirectory(async directory => {
+        writeFiles(directory, { ...ordersFile, fields: { id: '', status: '' } });
+
+        await runPush(directory, {
+          args: ['--dry-run'],
+          api: statusApi({
+            ...ordersLayer,
+            fields: { ...ordersLayer.fields, status: neverDescribed },
+          }),
+          std: [{ out: 'No local change to push.' }],
+        });
+
+        expect(readState(directory)).toStrictEqual(pullState);
+      });
+    });
+  });
+
   describe('when the server refuses some writes of the batch', () => {
     it('names each refused element with its reason and exits 1', () =>
       inTemporaryDirectory(directory => {
@@ -1000,6 +1021,39 @@ describe('semantic-layer:push', () => {
             { err: 'Some writes of this batch are invalid (HTTP 422)' },
           ],
           exitCode: 1,
+        });
+      }));
+
+    it('lists each refused element as a problem in the JSON, then exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory);
+
+        return runPush(directory, {
+          args: ['--yes', '--json'],
+          api: [
+            ...statusApi(),
+            batchApi(
+              [idWrite, statusWrite, workflowWrite],
+              [
+                422,
+                {
+                  errors: [
+                    {
+                      detail: 'Some writes of this batch are invalid',
+                      meta: { invalid: [{ element: workflowElement, reason: 'notFound' }] },
+                    },
+                  ],
+                },
+              ],
+            ),
+          ],
+          std: [
+            {
+              out: '"problems": [\n    {\n      "file": "orders.json",\n      "element": {\n        "collection": "orders",\n        "type": "workflow",',
+            },
+          ],
+          exitCode: 1,
+          assertNoStdError: false,
         });
       }));
   });
