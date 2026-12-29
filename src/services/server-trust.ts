@@ -66,10 +66,12 @@ export default class ServerTrust {
 
     if (OFFICIAL_ORIGINS.includes(origin)) return;
     if (this.env.FOREST_SERVER_URL_FROM_SHELL) return;
-    if (this.readConfirmedOrigins().includes(origin)) return;
+
+    const confirmedOrigins = this.readConfirmedOrigins();
+    if (confirmedOrigins?.includes(origin)) return;
 
     await this.confirm(origin, outputsJson);
-    this.remember(origin);
+    if (confirmedOrigins) this.remember([...confirmedOrigins, origin]);
   }
 
   private get variable(): string {
@@ -77,10 +79,6 @@ export default class ServerTrust {
   }
 
   private get confirmedOriginsFile(): string {
-    if (!path.isAbsolute(this.env.HOME_DIRECTORY)) {
-      throw new Error('the home folder is not an absolute path.');
-    }
-
     return path.join(this.env.HOME_DIRECTORY, '.forest.d', 'confirmed-servers.json');
   }
 
@@ -125,24 +123,35 @@ export default class ServerTrust {
     if (!confirmed) refuse(`Stopped: nothing was sent to ${origin}.`);
   }
 
-  private readConfirmedOrigins(): string[] {
+  /** Returns null when the list exists but cannot be used, so that it is never overwritten. */
+  private readConfirmedOrigins(): string[] | null {
     try {
-      const origins: unknown = JSON.parse(this.fs.readFileSync(this.confirmedOriginsFile, 'utf8'));
+      if (!path.isAbsolute(this.env.HOME_DIRECTORY)) {
+        throw new Error('the home folder is not an absolute path');
+      }
 
-      return Array.isArray(origins) ? origins : [];
-    } catch {
-      return [];
+      const origins: unknown = JSON.parse(this.fs.readFileSync(this.confirmedOriginsFile, 'utf8'));
+      if (!Array.isArray(origins)) throw new Error('the content is not a list');
+
+      return origins;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+
+      this.logger.warn(
+        `Could not read the servers you confirmed in ${this.confirmedOriginsFile}, ` +
+          `so no confirmation can be remembered: ${(error as Error).message}`,
+        { std: 'err' },
+      );
+
+      return null;
     }
   }
 
-  private remember(origin: string): void {
+  private remember(origins: string[]): void {
     try {
       this.fs.mkdirSync(path.dirname(this.confirmedOriginsFile), { recursive: true });
       const temporaryFile = `${this.confirmedOriginsFile}.${this.process.pid}.tmp`;
-      this.fs.writeFileSync(
-        temporaryFile,
-        `${JSON.stringify([...this.readConfirmedOrigins(), origin], null, 2)}\n`,
-      );
+      this.fs.writeFileSync(temporaryFile, `${JSON.stringify(origins, null, 2)}\n`);
       this.fs.renameSync(temporaryFile, this.confirmedOriginsFile);
     } catch (error) {
       this.logger.warn(`Could not remember this confirmation: ${(error as Error).message}`);

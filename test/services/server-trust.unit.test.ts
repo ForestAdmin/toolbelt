@@ -14,10 +14,7 @@ describe('services > server trust', () => {
 
   afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
 
-  const setup = (
-    url: string,
-    { fromShell = false, stdin = true, stdout = true, homeDirectory = home } = {},
-  ) => {
+  const setup = (url: string, { fromShell = false, stdin = true, stdout = true } = {}) => {
     const prompt = jest.fn().mockResolvedValue({ confirmed: true });
     const logger = { warn: jest.fn() };
     const serverTrust = new ServerTrust({
@@ -26,7 +23,7 @@ describe('services > server trust', () => {
         FOREST_SERVER_URL: url,
         FOREST_SERVER_URL_FROM_SHELL: fromShell,
         FOREST_SERVER_URL_SOURCE: 'FOREST_URL',
-        HOME_DIRECTORY: homeDirectory,
+        HOME_DIRECTORY: home,
       },
       fs,
       inquirer: { prompt },
@@ -137,24 +134,55 @@ describe('services > server trust', () => {
     ).toStrictEqual(['https://one.example.com', 'https://two.example.com']);
   });
 
-  it('asks again when the list of confirmed servers is unreadable', async () => {
-    expect.assertions(1);
-    fs.mkdirSync(path.join(home, '.forest.d'));
-    fs.writeFileSync(path.join(home, '.forest.d', 'confirmed-servers.json'), '{');
-    const { serverTrust, prompt } = setup('https://forest.example.com');
+  it.each(['["https://one.example.com"', '{"https://one.example.com": true}', ''])(
+    'asks with a warning and keeps the file when its content is %j',
+    async content => {
+      expect.assertions(4);
+      const file = path.join(home, '.forest.d', 'confirmed-servers.json');
+      fs.mkdirSync(path.dirname(file));
+      fs.writeFileSync(file, content);
+      const { serverTrust, prompt, logger } = setup('https://forest.example.com');
+
+      await serverTrust.ensureTrusted();
+
+      expect(prompt).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(file), { std: 'err' });
+      expect(fs.readFileSync(file, 'utf8')).toBe(content);
+    },
+  );
+
+  it('asks with a warning when the list cannot be opened', async () => {
+    expect.assertions(3);
+    const file = path.join(home, '.forest.d', 'confirmed-servers.json');
+    fs.mkdirSync(file, { recursive: true });
+    const { serverTrust, prompt, logger } = setup('https://forest.example.com');
 
     await serverTrust.ensureTrusted();
 
     expect(prompt).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(file), { std: 'err' });
+  });
+
+  it('asks without a warning when there is no list yet', async () => {
+    expect.assertions(2);
+    const { serverTrust, prompt, logger } = setup('https://forest.example.com');
+
+    await serverTrust.ensureTrusted();
+
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('continues with a warning when the confirmation cannot be saved', async () => {
     expect.assertions(2);
-    const homeDirectory = path.join(home, 'a-file');
-    fs.writeFileSync(homeDirectory, '');
-    const { serverTrust, logger } = setup('https://forest.example.com', { homeDirectory });
+    fs.symlinkSync(path.join(home, 'missing', 'folder'), path.join(home, '.forest.d'));
+    const { serverTrust, logger } = setup('https://forest.example.com');
 
     await expect(serverTrust.ensureTrusted()).resolves.toBeUndefined();
-    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Could not remember this confirmation'),
+    );
   });
 });

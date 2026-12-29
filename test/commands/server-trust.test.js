@@ -155,6 +155,16 @@ describe('the server receiving the credentials', () => {
         expect(requests).toHaveLength(0);
       });
 
+      it('previews start without asking', async () => {
+        expect.assertions(3);
+
+        await run(StartCommand, ['--dry-run', '--flow', 'demo']);
+
+        expect(inquirer.prompt).not.toHaveBeenCalled();
+        expect(requests).toHaveLength(0);
+        expect(runStep).not.toHaveBeenCalled();
+      });
+
       it('names the variable that sets the server', async () => {
         expect.assertions(1);
         writeDotenv(`FOREST_URL=${SERVER_URL}\n`);
