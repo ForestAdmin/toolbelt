@@ -1,3 +1,10 @@
+## [5.34.2](https://github.com/ForestAdmin/toolbelt/compare/v5.34.1...v5.34.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* confirm the forest server when it is set in the .env file ([#882](https://github.com/ForestAdmin/toolbelt/issues/882)) ([bab8830](https://github.com/ForestAdmin/toolbelt/commit/bab883020fccaf7d1f78e345cd82fbfc55c068fd))
+
 ## [5.34.1](https://github.com/ForestAdmin/toolbelt/compare/v5.34.0...v5.34.1) (2026-12-16)
 
 
