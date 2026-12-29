@@ -7,6 +7,7 @@ const path = require('path');
 const { Config } = require('@oclif/core');
 
 const AbstractAuthenticatedCommand = require('../../src/abstract-authenticated-command').default;
+const LayoutApplyCommand = require('../../src/commands/layout/apply').default;
 const LoginCommand = require('../../src/commands/login');
 const LogoutCommand = require('../../src/commands/logout');
 const ProjectsCommand = require('../../src/commands/projects');
@@ -200,6 +201,7 @@ describe('the server receiving the credentials', () => {
         ['projects', ProjectsCommand, ['--format', 'json']],
         ['projects', ProjectsCommand, ['--format=json']],
         ['projects:get', ProjectsGetCommand, ['1', '-f', 'json']],
+        ['projects:get', ProjectsGetCommand, ['1', '-fjson']],
       ])('asks nothing and stops %s when it outputs JSON', async (name, command, args) => {
         expect.assertions(3);
 
@@ -208,12 +210,14 @@ describe('the server receiving the credentials', () => {
         expect(requests).toHaveLength(0);
       });
 
-      it('still asks when the output is a table', async () => {
-        expect.assertions(1);
-        answer(true);
+      it.each([
+        ['projects --format table', ProjectsCommand, ['--format', 'table']],
+        ['layout:apply --force on a file named json', LayoutApplyCommand, ['-f', 'json']],
+      ])('still asks for %s', async (name, command, args) => {
+        expect.assertions(2);
+        answer(false);
 
-        await run(ProjectsCommand, ['--format', 'table'], { terminal: true });
-
+        await expect(run(command, args, { terminal: true })).rejects.toThrow('Stopped');
         expect(inquirer.prompt).toHaveBeenCalledTimes(1);
       });
 

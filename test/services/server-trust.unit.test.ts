@@ -103,23 +103,28 @@ describe('services > server trust', () => {
     },
   );
 
-  it.each([{ stdin: false }, { stdout: false }, { jsonOutput: true }])(
-    'asks nothing and stops with %j',
-    async ({
-      jsonOutput,
-      ...terminal
-    }: {
-      jsonOutput?: boolean;
-      stdin?: boolean;
-      stdout?: boolean;
-    }) => {
-      expect.assertions(2);
+  it.each([{ stdin: false }, { stdout: false }])(
+    'stops with %j, before looking at the output format',
+    async terminal => {
+      expect.assertions(3);
       const { serverTrust, prompt } = setup('https://forest.example.com', terminal);
+      const outputsJson = jest.fn();
 
-      await expect(serverTrust.ensureTrusted({ jsonOutput })).rejects.toThrow('cannot ask for it');
+      await expect(serverTrust.ensureTrusted({ outputsJson })).rejects.toThrow('cannot ask for it');
       expect(prompt).not.toHaveBeenCalled();
+      expect(outputsJson).not.toHaveBeenCalled();
     },
   );
+
+  it('asks nothing and stops when the output is JSON', async () => {
+    expect.assertions(2);
+    const { serverTrust, prompt } = setup('https://forest.example.com');
+
+    await expect(serverTrust.ensureTrusted({ outputsJson: async () => true })).rejects.toThrow(
+      'cannot ask for it',
+    );
+    expect(prompt).not.toHaveBeenCalled();
+  });
 
   it('keeps the servers already confirmed', async () => {
     expect.assertions(1);
