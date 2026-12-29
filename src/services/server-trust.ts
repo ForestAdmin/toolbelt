@@ -71,7 +71,7 @@ export default class ServerTrust {
     if (confirmedOrigins?.includes(origin)) return;
 
     await this.confirm(origin, outputsJson);
-    if (confirmedOrigins) this.remember([...confirmedOrigins, origin]);
+    if (confirmedOrigins) this.remember(origin);
   }
 
   private get variable(): string {
@@ -147,7 +147,13 @@ export default class ServerTrust {
     }
   }
 
-  private remember(origins: string[]): void {
+  private remember(origin: string): void {
+    // Read again: another command may have added a server while this one was asking.
+    const confirmedOrigins = this.readConfirmedOrigins();
+    if (!confirmedOrigins) return;
+
+    const origins = [...new Set([...confirmedOrigins, origin])];
+
     try {
       this.fs.mkdirSync(path.dirname(this.confirmedOriginsFile), { recursive: true });
       const temporaryFile = `${this.confirmedOriginsFile}.${this.process.pid}.tmp`;

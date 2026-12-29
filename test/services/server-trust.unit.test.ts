@@ -134,6 +134,29 @@ describe('services > server trust', () => {
     ).toStrictEqual(['https://one.example.com', 'https://two.example.com']);
   });
 
+  it.each([
+    [
+      'another server',
+      'https://two.example.com',
+      ['https://two.example.com', 'https://one.example.com'],
+    ],
+    ['the same server', 'https://one.example.com', ['https://one.example.com']],
+  ])('keeps %s confirmed by another command during the question', async (name, url, expected) => {
+    expect.assertions(1);
+    const { serverTrust, prompt } = setup('https://one.example.com');
+    prompt.mockImplementation(async () => {
+      await setup(url).serverTrust.ensureTrusted();
+
+      return { confirmed: true };
+    });
+
+    await serverTrust.ensureTrusted();
+
+    expect(
+      JSON.parse(fs.readFileSync(path.join(home, '.forest.d', 'confirmed-servers.json'), 'utf8')),
+    ).toStrictEqual(expected);
+  });
+
   it.each(['["https://one.example.com"', '{"https://one.example.com": true}', ''])(
     'asks with a warning and keeps the file when its content is %j',
     async content => {
