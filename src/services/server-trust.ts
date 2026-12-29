@@ -5,14 +5,16 @@ import type { Inquirer } from 'inquirer';
 import { Errors } from '@oclif/core';
 import path from 'path';
 
-const OFFICIAL_ORIGINS = ['https://api.forestadmin.com'];
+import { DEFAULT_FOREST_URL } from '../utils/default-forest-url';
+
+const OFFICIAL_ORIGINS = [DEFAULT_FOREST_URL];
 const LOOPBACK_HOSTNAME = /^(localhost|127(\.\d+){3}|\[::1\])$/;
 
 type ServerEnv = {
   FOREST_SERVER_URL: string;
   FOREST_SERVER_URL_FROM_SHELL: boolean;
   FOREST_SERVER_URL_SOURCE?: string;
-  HOME_DIRECTORY: string;
+  SHELL_TOKEN_PATH: string;
 };
 
 type Dependencies = {
@@ -75,7 +77,7 @@ export default class ServerTrust {
   }
 
   private get confirmedOriginsFile(): string {
-    return path.join(this.env.HOME_DIRECTORY, '.forest.d', 'confirmed-servers.json');
+    return path.join(this.env.SHELL_TOKEN_PATH, '.forest.d', 'confirmed-servers.json');
   }
 
   private get canAsk(): boolean {

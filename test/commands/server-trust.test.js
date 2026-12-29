@@ -93,6 +93,9 @@ describe('the server receiving the credentials', () => {
     fs.rmSync(project, { recursive: true, force: true });
   });
 
+  const confirmedServersFile = (directory = home) =>
+    path.join(directory, '.forest.d', 'confirmed-servers.json');
+
   const writeDotenv = content => fs.writeFileSync('.env', content);
 
   const run = async (CommandClass, args = [], { terminal = false } = {}) => {
@@ -122,13 +125,14 @@ describe('the server receiving the credentials', () => {
       it.each(commandsSendingCredentials)(
         'stops %s with an explanation',
         async (name, command, args) => {
-          expect.assertions(5);
+          expect.assertions(6);
 
           const error = await run(command, args).catch(e => e);
 
           expect(error.message).toContain(SERVER_URL);
           expect(error.message).toContain('set FOREST_SERVER_URL in your shell');
           expect(error.oclif.exit).toBe(1);
+          expect(fs.existsSync(confirmedServersFile())).toBe(false);
           expect(requests).toHaveLength(0);
           expect(runStep).not.toHaveBeenCalled();
         },
@@ -178,11 +182,12 @@ describe('the server receiving the credentials', () => {
       it.each(commandsSendingCredentials)(
         'stops %s when the user declines',
         async (name, command, args) => {
-          expect.assertions(4);
+          expect.assertions(5);
           answer(false);
 
           await expect(run(command, args, { terminal: true })).rejects.toThrow('Stopped');
           expect(inquirer.prompt).toHaveBeenCalledTimes(1);
+          expect(fs.existsSync(confirmedServersFile())).toBe(false);
           expect(requests).toHaveLength(0);
           expect(runStep).not.toHaveBeenCalled();
         },
@@ -218,12 +223,26 @@ describe('the server receiving the credentials', () => {
         ]);
       });
 
+      it('remembers the confirmation under the TOKEN_PATH of the shell', async () => {
+        expect.assertions(3);
+        const tokenPath = path.join(home, 'mounted');
+        fs.mkdirSync(path.join(tokenPath, '.forest.d'), { recursive: true });
+        fs.writeFileSync(path.join(tokenPath, '.forest.d', '.forestrc'), SAVED_TOKEN);
+        process.env.TOKEN_PATH = tokenPath;
+        answer(true);
+
+        await run(ProjectsCommand, [], { terminal: true });
+        delete process.env.FOREST_SERVER_URL;
+        await run(ProjectsCommand);
+
+        expect(inquirer.prompt).toHaveBeenCalledTimes(1);
+        expect(fs.existsSync(confirmedServersFile(tokenPath))).toBe(true);
+        expect(fs.existsSync(confirmedServersFile())).toBe(false);
+      });
+
       it('asks again for another server', async () => {
         expect.assertions(1);
-        fs.writeFileSync(
-          path.join(home, '.forest.d', 'confirmed-servers.json'),
-          JSON.stringify(['https://other.example.com']),
-        );
+        fs.writeFileSync(confirmedServersFile(), JSON.stringify(['https://other.example.com']));
         answer(false);
 
         await run(ProjectsCommand, [], { terminal: true }).catch(() => {});
@@ -246,6 +265,17 @@ describe('the server receiving the credentials', () => {
 
       expect(inquirer.prompt).not.toHaveBeenCalled();
       expect(requests).toStrictEqual([{ url: '/api/sessions', authorization: undefined }]);
+    });
+
+    it('uses FOREST_URL without a question', async () => {
+      expect.assertions(2);
+      delete process.env.FOREST_SERVER_URL;
+      process.env.FOREST_URL = SERVER_URL;
+
+      await run(ProjectsCommand);
+
+      expect(inquirer.prompt).not.toHaveBeenCalled();
+      expect(requests).toHaveLength(1);
     });
 
     it('keeps the shell value over the .env file', async () => {
@@ -288,7 +318,7 @@ describe('the server receiving the credentials', () => {
 
       expect(api.isDone()).toBe(true);
       expect(inquirer.prompt).not.toHaveBeenCalled();
-      expect(fs.existsSync(path.join(home, '.forest.d', 'confirmed-servers.json'))).toBe(false);
+      expect(fs.existsSync(confirmedServersFile())).toBe(false);
     });
   });
 });
