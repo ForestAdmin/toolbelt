@@ -223,32 +223,49 @@ describe('the server receiving the credentials', () => {
         ]);
       });
 
-      it('remembers the confirmation under the TOKEN_PATH of the shell', async () => {
-        expect.assertions(3);
-        const tokenPath = path.join(home, 'mounted');
-        fs.mkdirSync(path.join(tokenPath, '.forest.d'), { recursive: true });
-        fs.writeFileSync(path.join(tokenPath, '.forest.d', '.forestrc'), SAVED_TOKEN);
-        process.env.TOKEN_PATH = tokenPath;
+      describe('when the current folder contains a list', () => {
+        beforeEach(() => {
+          fs.mkdirSync('.forest.d');
+          fs.writeFileSync(path.join('.forest.d', '.forestrc'), SAVED_TOKEN);
+          fs.writeFileSync(confirmedServersFile('.'), JSON.stringify([SERVER_URL]));
+        });
+
+        it.each([
+          ['relative', () => '.'],
+          ['the current folder', () => process.cwd()],
+        ])('ignores the list when TOKEN_PATH is %s', async (name, getTokenPath) => {
+          expect.assertions(2);
+          process.env.TOKEN_PATH = getTokenPath();
+
+          await expect(run(ProjectsCommand)).rejects.toThrow('needs your confirmation');
+          expect(requests).toHaveLength(0);
+        });
+
+        it.each([[''], ['.']])('ignores the list when the home folder is "%s"', async directory => {
+          expect.assertions(2);
+          os.homedir.mockReturnValue(directory);
+
+          await expect(run(ProjectsCommand)).rejects.toThrow('needs your confirmation');
+          expect(requests).toHaveLength(0);
+        });
+      });
+
+      it('adds a server to a list it can read but not modify', async () => {
+        expect.assertions(2);
+        fs.writeFileSync(confirmedServersFile(), JSON.stringify(['https://other.example.com']));
+        fs.chmodSync(confirmedServersFile(), 0o444);
         answer(true);
 
         await run(ProjectsCommand, [], { terminal: true });
-        delete process.env.FOREST_SERVER_URL;
-        await run(ProjectsCommand);
 
-        expect(inquirer.prompt).toHaveBeenCalledTimes(1);
-        expect(fs.existsSync(confirmedServersFile(tokenPath))).toBe(true);
-        expect(fs.existsSync(confirmedServersFile())).toBe(false);
-      });
-
-      it('ignores a relative TOKEN_PATH when looking for a confirmation', async () => {
-        expect.assertions(2);
-        fs.mkdirSync('.forest.d');
-        fs.writeFileSync(path.join('.forest.d', '.forestrc'), SAVED_TOKEN);
-        fs.writeFileSync(confirmedServersFile('.'), JSON.stringify([SERVER_URL]));
-        process.env.TOKEN_PATH = '.';
-
-        await expect(run(ProjectsCommand)).rejects.toThrow('needs your confirmation');
-        expect(requests).toHaveLength(0);
+        expect(JSON.parse(fs.readFileSync(confirmedServersFile(), 'utf8'))).toStrictEqual([
+          'https://other.example.com',
+          SERVER_URL,
+        ]);
+        expect(fs.readdirSync(path.join(home, '.forest.d')).sort()).toStrictEqual([
+          '.forestrc',
+          'confirmed-servers.json',
+        ]);
       });
 
       it('saves the confirmation with the default file mode', async () => {

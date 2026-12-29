@@ -111,13 +111,13 @@ The CLI is built to be driven by an AI coding agent as well as by you. `forest s
 docker run --rm --init -it \
   -v `pwd`:/usr/src/app \
   -v ~/.forest.d:/usr/src/cli/.forest.d \
-  -e TOKEN_PATH="/usr/src/cli" \
+  -e HOME="/usr/src/cli" \
   forestadmin/toolbelt:latest [command]
 ```
 
 | Variable | Use |
 |---|---|
-| `TOKEN_PATH` | Where the session token is stored. Must be `/usr/src/cli` with the image. |
+| `HOME` | Where the session token and the confirmed servers are stored. Must be `/usr/src/cli` with the image. |
 | `FOREST_ENV_SECRET` | Environment secret, for commands that target an environment |
 | `DATABASE_URL`, `DATABASE_SCHEMA` | Database connection, for the commands that need one |
 | `SILENT` | Do not log command results (optional) |

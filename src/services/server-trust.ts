@@ -14,7 +14,7 @@ type ServerEnv = {
   FOREST_SERVER_URL: string;
   FOREST_SERVER_URL_FROM_SHELL: boolean;
   FOREST_SERVER_URL_SOURCE?: string;
-  CONFIRMED_SERVERS_DIRECTORY: string;
+  HOME_DIRECTORY: string;
 };
 
 type Dependencies = {
@@ -77,7 +77,11 @@ export default class ServerTrust {
   }
 
   private get confirmedOriginsFile(): string {
-    return path.join(this.env.CONFIRMED_SERVERS_DIRECTORY, '.forest.d', 'confirmed-servers.json');
+    if (!path.isAbsolute(this.env.HOME_DIRECTORY)) {
+      throw new Error('the home folder is not an absolute path.');
+    }
+
+    return path.join(this.env.HOME_DIRECTORY, '.forest.d', 'confirmed-servers.json');
   }
 
   private get canAsk(): boolean {
@@ -136,10 +140,12 @@ export default class ServerTrust {
   private remember(origin: string): void {
     try {
       this.fs.mkdirSync(path.dirname(this.confirmedOriginsFile), { recursive: true });
+      const temporaryFile = `${this.confirmedOriginsFile}.${this.process.pid}.tmp`;
       this.fs.writeFileSync(
-        this.confirmedOriginsFile,
+        temporaryFile,
         `${JSON.stringify([...this.readConfirmedOrigins(), origin], null, 2)}\n`,
       );
+      this.fs.renameSync(temporaryFile, this.confirmedOriginsFile);
     } catch (error) {
       this.logger.warn(`Could not remember this confirmation: ${(error as Error).message}`);
     }
