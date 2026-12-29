@@ -1,13 +1,16 @@
 /* eslint-disable global-require */
 const { homedir } = require('os');
+const { isAbsolute } = require('path');
 const { DEFAULT_FOREST_URL } = require('../utils/default-forest-url');
+
+const shellTokenPath = process.env.TOKEN_PATH || '';
 
 // Read when this module loads: the plan runs several times per process (init hook, then command),
 // and process.env already holds the .env values from the second run on.
 const SHELL = {
   FOREST_URL: process.env.FOREST_URL,
   FOREST_SERVER_URL: process.env.FOREST_SERVER_URL,
-  TOKEN_PATH: process.env.TOKEN_PATH || homedir(),
+  CONFIRMED_SERVERS_DIRECTORY: isAbsolute(shellTokenPath) ? shellTokenPath : homedir(),
 };
 
 function resolveForestAppUrl(appUrl, apiUrl) {
@@ -55,12 +58,12 @@ module.exports = plan =>
           FOREST_APP_URL: resolveForestAppUrl(process.env.FOREST_APP_URL, FOREST_SERVER_URL),
           FOREST_ENV_SECRET: process.env.FOREST_ENV_SECRET,
           FOREST_SERVER_URL,
+          CONFIRMED_SERVERS_DIRECTORY: SHELL.CONFIRMED_SERVERS_DIRECTORY,
           FOREST_SERVER_URL_FROM_SHELL: Boolean(SHELL[FOREST_SERVER_URL_SOURCE]),
           FOREST_SERVER_URL_SOURCE,
           FOREST_URL_IS_DEFAULT,
           RAILS_ENV: process.env.RAILS_ENV || process.env.RACK_ENV,
           RAW_FOREST_SERVER_URL: process.env.FOREST_SERVER_URL,
-          SHELL_TOKEN_PATH: SHELL.TOKEN_PATH,
           SILENT: process.env.SILENT,
           TOKEN_PATH: process.env.TOKEN_PATH || os.homedir(),
         };

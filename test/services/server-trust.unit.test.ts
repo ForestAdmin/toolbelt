@@ -32,7 +32,7 @@ describe('services > server trust', () => {
         FOREST_SERVER_URL: url,
         FOREST_SERVER_URL_FROM_SHELL: fromShell,
         FOREST_SERVER_URL_SOURCE: 'FOREST_URL',
-        SHELL_TOKEN_PATH: homeDirectory,
+        CONFIRMED_SERVERS_DIRECTORY: homeDirectory,
       },
       fs,
       inquirer: { prompt },

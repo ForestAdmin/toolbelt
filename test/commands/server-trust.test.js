@@ -240,6 +240,32 @@ describe('the server receiving the credentials', () => {
         expect(fs.existsSync(confirmedServersFile())).toBe(false);
       });
 
+      it('ignores a relative TOKEN_PATH when looking for a confirmation', async () => {
+        expect.assertions(2);
+        fs.mkdirSync('.forest.d');
+        fs.writeFileSync(path.join('.forest.d', '.forestrc'), SAVED_TOKEN);
+        fs.writeFileSync(confirmedServersFile('.'), JSON.stringify([SERVER_URL]));
+        process.env.TOKEN_PATH = '.';
+
+        await expect(run(ProjectsCommand)).rejects.toThrow('needs your confirmation');
+        expect(requests).toHaveLength(0);
+      });
+
+      it('saves the confirmation with the default file mode', async () => {
+        expect.assertions(1);
+        const umask = process.umask(0o022);
+        answer(true);
+
+        try {
+          await run(ProjectsCommand, [], { terminal: true });
+        } finally {
+          process.umask(umask);
+        }
+
+        // eslint-disable-next-line no-bitwise
+        expect(fs.statSync(confirmedServersFile()).mode & 0o777).toBe(0o644);
+      });
+
       it('asks again for another server', async () => {
         expect.assertions(1);
         fs.writeFileSync(confirmedServersFile(), JSON.stringify(['https://other.example.com']));
