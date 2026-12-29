@@ -1,0 +1,146 @@
+import type Logger from './logger';
+import type * as NodeFs from 'fs';
+import type { Inquirer } from 'inquirer';
+
+import { Errors } from '@oclif/core';
+import path from 'path';
+
+const OFFICIAL_ORIGINS = ['https://api.forestadmin.com'];
+const LOOPBACK_HOSTNAME = /^(localhost|127(\.\d+){3}|\[::1\])$/;
+
+type ServerEnv = {
+  FOREST_SERVER_URL: string;
+  FOREST_SERVER_URL_FROM_SHELL: boolean;
+  FOREST_SERVER_URL_SOURCE?: string;
+  HOME_DIRECTORY: string;
+};
+
+type Dependencies = {
+  assertPresent: (dependencies: Record<string, unknown>) => void;
+  env: ServerEnv;
+  fs: typeof NodeFs;
+  inquirer: Inquirer;
+  logger: Logger;
+  process: NodeJS.Process;
+};
+
+function refuse(message: string): never {
+  throw new Errors.CLIError(message, { exit: 1 });
+}
+
+function parseHttpUrl(rawUrl: string): URL | null {
+  if (!/^https?:\/\//.test(rawUrl)) return null;
+
+  try {
+    return new URL(rawUrl);
+  } catch {
+    return null;
+  }
+}
+
+/** Decides whether the user's credentials may be sent to the configured Forest server. */
+export default class ServerTrust {
+  private readonly env: ServerEnv;
+
+  private readonly fs: typeof NodeFs;
+
+  private readonly inquirer: Inquirer;
+
+  private readonly logger: Logger;
+
+  private readonly process: NodeJS.Process;
+
+  constructor({ assertPresent, env, fs, inquirer, logger, process }: Dependencies) {
+    assertPresent({ env, fs, inquirer, logger, process });
+    this.env = env;
+    this.fs = fs;
+    this.inquirer = inquirer;
+    this.logger = logger;
+    this.process = process;
+  }
+
+  async ensureTrusted(): Promise<void> {
+    const origin = this.parseOrigin();
+
+    if (OFFICIAL_ORIGINS.includes(origin)) return;
+    if (this.env.FOREST_SERVER_URL_FROM_SHELL) return;
+    if (this.readConfirmedOrigins().includes(origin)) return;
+
+    await this.confirm(origin);
+    this.remember(origin);
+  }
+
+  private get variable(): string {
+    return this.env.FOREST_SERVER_URL_SOURCE ?? 'FOREST_SERVER_URL';
+  }
+
+  private get confirmedOriginsFile(): string {
+    return path.join(this.env.HOME_DIRECTORY, '.forest.d', 'confirmed-servers.json');
+  }
+
+  private get canAsk(): boolean {
+    return Boolean(
+      this.process.stdin.isTTY && this.process.stdout.isTTY && !this.logger.reserveStdout,
+    );
+  }
+
+  private parseOrigin(): string {
+    const url = parseHttpUrl(this.env.FOREST_SERVER_URL);
+
+    if (!url) refuse(`${this.variable} must be a valid https:// URL.`);
+    if (url.protocol === 'http:' && !LOOPBACK_HOSTNAME.test(url.hostname)) {
+      refuse(
+        `${this.variable} points to ${url.origin}: use https://. http:// is accepted for localhost only.`,
+      );
+    }
+
+    return url.origin;
+  }
+
+  private async confirm(origin: string): Promise<void> {
+    const advice =
+      `If you trust this server, set ${this.variable} in your shell or in your CI variables ` +
+      'instead of the .env file.';
+
+    if (!this.canAsk) {
+      refuse(
+        `The .env file of this folder sets the Forest server to ${origin}. ` +
+          `Forest CLI needs your confirmation to send your credentials there, and there is no terminal to ask. ${advice}`,
+      );
+    }
+
+    const { confirmed } = await this.inquirer.prompt([
+      {
+        type: 'confirm',
+        name: 'confirmed',
+        message: `The .env file of this folder sets the Forest server to ${origin}. Send your Forest credentials to this server?`,
+        default: false,
+      },
+    ]);
+
+    if (!confirmed) refuse(`Stopped: nothing was sent to ${origin}.`);
+  }
+
+  private readConfirmedOrigins(): string[] {
+    try {
+      const origins: unknown = JSON.parse(this.fs.readFileSync(this.confirmedOriginsFile, 'utf8'));
+
+      return Array.isArray(origins) ? origins : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private remember(origin: string): void {
+    try {
+      this.fs.mkdirSync(path.dirname(this.confirmedOriginsFile), { recursive: true });
+      this.fs.writeFileSync(
+        this.confirmedOriginsFile,
+        `${JSON.stringify([...this.readConfirmedOrigins(), origin], null, 2)}\n`,
+        { mode: 0o600 },
+      );
+    } catch (error) {
+      this.logger.warn(`Could not remember this confirmation: ${(error as Error).message}`);
+    }
+  }
+}

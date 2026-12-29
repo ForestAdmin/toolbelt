@@ -761,30 +761,28 @@ describe('start', () => {
         });
       });
 
-      it.each([
-        ["https://x.test/'+`id`+'"],
-        ['https://x.test/\nputs 1\n#'],
-        ['https://x.test/\\'],
-        ['ftp://x.test'],
-      ])('refuses %j before creating anything, as it would land in Ruby source', async url => {
-        expect.hasAssertions();
-        setup();
+      it.each([["https://x.test/'+`id`+'"], ['https://x.test/\nputs 1\n#'], ['https://x.test/\\']])(
+        'refuses %j before creating anything, as it would land in Ruby source',
+        async url => {
+          expect.hasAssertions();
+          setup();
 
-        await testCli({
-          commandClass: StartCommand,
-          commandArgs: ['--flow', 'inapp', '--stack', 'rails', '--name', 'app'],
-          env: {
-            FOREST_SERVER_URL: url,
-            FOREST_SERVER_URL_SOURCE: 'FOREST_URL',
-            FOREST_URL_IS_DEFAULT: false,
-          },
-          exitMessage: `FOREST_URL must be an http(s) URL with no quote, backslash or whitespace: ${JSON.stringify(
-            url,
-          )}`,
-        });
+          await testCli({
+            commandClass: StartCommand,
+            commandArgs: ['--flow', 'inapp', '--stack', 'rails', '--name', 'app'],
+            env: {
+              FOREST_SERVER_URL: url,
+              FOREST_SERVER_URL_SOURCE: 'FOREST_URL',
+              FOREST_URL_IS_DEFAULT: false,
+            },
+            exitMessage: `FOREST_URL must be an http(s) URL with no quote, backslash or whitespace: ${JSON.stringify(
+              url,
+            )}`,
+          });
 
-        expect(runCapture).not.toHaveBeenCalled();
-      });
+          expect(runCapture).not.toHaveBeenCalled();
+        },
+      );
 
       it('leaves an initializer an earlier run already pointed there as it is', async () => {
         expect.hasAssertions();
@@ -966,13 +964,13 @@ describe('start', () => {
           commandClass: StartCommand,
           commandArgs: ['--flow', 'inapp', '--stack', 'rails', '--name', 'app'],
           env: {
-            FOREST_SERVER_URL: 'ftp://x.test',
+            FOREST_SERVER_URL: 'https://x.test/\\',
             FOREST_SERVER_URL_SOURCE: 'FOREST_SERVER_URL',
-            RAW_FOREST_SERVER_URL: 'ftp://x.test',
+            RAW_FOREST_SERVER_URL: 'https://x.test/\\',
             FOREST_URL_IS_DEFAULT: false,
           },
           exitMessage:
-            'FOREST_SERVER_URL must be an http(s) URL with no quote, backslash or whitespace: "ftp://x.test"',
+            'FOREST_SERVER_URL must be an http(s) URL with no quote, backslash or whitespace: "https://x.test/\\\\"',
         });
 
         expect(runCapture).not.toHaveBeenCalled();

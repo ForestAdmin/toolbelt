@@ -18,12 +18,16 @@ describe('abstractAuthenticated command', () => {
         error: jest.fn(),
         info: jest.fn(),
       },
+      serverTrust: {
+        ensureTrusted: jest.fn().mockResolvedValue(undefined),
+      },
     };
     const commandPlan = plan =>
       plan
         .addModule('chalk', stubs.chalk)
         .addInstance('logger', stubs.logger)
-        .addInstance('authenticator', stubs.authenticator);
+        .addInstance('authenticator', stubs.authenticator)
+        .addInstance('serverTrust', stubs.serverTrust);
     return {
       commandPlan,
       stubs,

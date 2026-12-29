@@ -9,4 +9,10 @@ module.exports = plan =>
     )
     .addPackage('authenticator', planAuthenticator =>
       planAuthenticator.addUsingClass('authenticator', () => require('../services/authenticator')),
+    )
+    .addPackage('serverTrust', planServerTrust =>
+      planServerTrust.addUsingClass(
+        'serverTrust',
+        () => require('../services/server-trust').default,
+      ),
     );

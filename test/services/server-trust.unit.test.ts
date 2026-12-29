@@ -1,0 +1,154 @@
+/* eslint-disable jest/no-hooks */
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+
+import ServerTrust from '../../src/services/server-trust';
+
+describe('services > server trust', () => {
+  let home: string;
+
+  beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'toolbelt-home-'));
+  });
+
+  afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
+
+  const setup = (
+    url: string,
+    {
+      fromShell = false,
+      stdin = true,
+      stdout = true,
+      reserveStdout = false,
+      homeDirectory = home,
+    } = {},
+  ) => {
+    const prompt = jest.fn().mockResolvedValue({ confirmed: true });
+    const logger = { reserveStdout, warn: jest.fn() };
+    const serverTrust = new ServerTrust({
+      assertPresent: jest.fn(),
+      env: {
+        FOREST_SERVER_URL: url,
+        FOREST_SERVER_URL_FROM_SHELL: fromShell,
+        FOREST_SERVER_URL_SOURCE: 'FOREST_URL',
+        HOME_DIRECTORY: homeDirectory,
+      },
+      fs,
+      inquirer: { prompt },
+      logger,
+      process: { stdin: { isTTY: stdin }, stdout: { isTTY: stdout } },
+    } as unknown as ConstructorParameters<typeof ServerTrust>[0]);
+
+    return { serverTrust, prompt, logger };
+  };
+
+  it.each([
+    'https://api.forestadmin.com',
+    'https://api.forestadmin.com/',
+    'https://API.forestadmin.com:443',
+  ])('accepts the official server written %s', async url => {
+    expect.assertions(2);
+    const { serverTrust, prompt } = setup(url);
+
+    await expect(serverTrust.ensureTrusted()).resolves.toBeUndefined();
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['https://api.forestadmin.com.example.com', 'https://api.forestadmin.com.example.com'],
+    ['https://api.forestadmin.com@example.com', 'https://example.com'],
+    ['https://api.forestadmin.com:8443', 'https://api.forestadmin.com:8443'],
+    ['https://api.development.forestadmin.com', 'https://api.development.forestadmin.com'],
+    ['http://localhost:3001', 'http://localhost:3001'],
+  ])('asks for %s and shows %s', async (url, shown) => {
+    expect.assertions(1);
+    const { serverTrust, prompt } = setup(url);
+
+    await serverTrust.ensureTrusted();
+
+    expect(prompt.mock.calls[0][0][0].message).toContain(`sets the Forest server to ${shown}. `);
+  });
+
+  it.each([true, false])('refuses http on a remote host (from the shell: %s)', async fromShell => {
+    expect.assertions(2);
+    const { serverTrust, prompt } = setup('http://forest.example.com', { fromShell });
+
+    await expect(serverTrust.ensureTrusted()).rejects.toThrow('use https://');
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'http://api.forestadmin.com',
+    'http://localhost.example.com',
+    'http://127.0.0.1.nip.io',
+  ])('refuses %s', async url => {
+    expect.assertions(1);
+    await expect(setup(url).serverTrust.ensureTrusted()).rejects.toThrow('use https://');
+  });
+
+  it.each(['http://localhost:3001', 'http://127.0.0.1:3001', 'http://[::1]:3001'])(
+    'accepts %s from the shell',
+    async url => {
+      expect.assertions(1);
+      const { serverTrust } = setup(url, { fromShell: true });
+
+      await expect(serverTrust.ensureTrusted()).resolves.toBeUndefined();
+    },
+  );
+
+  it.each(['not a url', 'forest.example.com', 'ftp://forest.example.com', 'https://', ''])(
+    'refuses the invalid URL %j',
+    async url => {
+      expect.assertions(1);
+      const { serverTrust } = setup(url, { fromShell: true });
+
+      await expect(serverTrust.ensureTrusted()).rejects.toThrow(
+        'FOREST_URL must be a valid https:// URL.',
+      );
+    },
+  );
+
+  it.each([{ stdin: false }, { stdout: false }, { reserveStdout: true }])(
+    'asks nothing and stops with %j',
+    async options => {
+      expect.assertions(2);
+      const { serverTrust, prompt } = setup('https://forest.example.com', options);
+
+      await expect(serverTrust.ensureTrusted()).rejects.toThrow('no terminal to ask');
+      expect(prompt).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps the servers already confirmed', async () => {
+    expect.assertions(1);
+
+    await setup('https://one.example.com').serverTrust.ensureTrusted();
+    await setup('https://two.example.com').serverTrust.ensureTrusted();
+
+    expect(
+      JSON.parse(fs.readFileSync(path.join(home, '.forest.d', 'confirmed-servers.json'), 'utf8')),
+    ).toStrictEqual(['https://one.example.com', 'https://two.example.com']);
+  });
+
+  it('asks again when the list of confirmed servers is unreadable', async () => {
+    expect.assertions(1);
+    fs.mkdirSync(path.join(home, '.forest.d'));
+    fs.writeFileSync(path.join(home, '.forest.d', 'confirmed-servers.json'), '{');
+    const { serverTrust, prompt } = setup('https://forest.example.com');
+
+    await serverTrust.ensureTrusted();
+
+    expect(prompt).toHaveBeenCalledTimes(1);
+  });
+
+  it('continues with a warning when the confirmation cannot be saved', async () => {
+    expect.assertions(2);
+    const homeDirectory = path.join(home, 'a-file');
+    fs.writeFileSync(homeDirectory, '');
+    const { serverTrust, logger } = setup('https://forest.example.com', { homeDirectory });
+
+    await expect(serverTrust.ensureTrusted()).resolves.toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+});
