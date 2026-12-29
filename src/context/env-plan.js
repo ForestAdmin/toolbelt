@@ -1,4 +1,15 @@
 /* eslint-disable global-require */
+const { homedir } = require('os');
+const { DEFAULT_FOREST_URL } = require('../utils/default-forest-url');
+
+// Read when this module loads: the plan runs several times per process (init hook, then command),
+// and process.env already holds the .env values from the second run on.
+const SHELL = {
+  FOREST_URL: process.env.FOREST_URL,
+  FOREST_SERVER_URL: process.env.FOREST_SERVER_URL,
+  HOME_DIRECTORY: homedir(),
+};
+
 function resolveForestAppUrl(appUrl, apiUrl) {
   const configuredUrl = appUrl || apiUrl;
   if (!configuredUrl) return undefined;
@@ -31,7 +42,6 @@ module.exports = plan =>
     .addPackage('variables', planVariables =>
       planVariables.addUsingFunction('env', ({ assertPresent, os }) => {
         assertPresent({ os });
-        const DEFAULT_FOREST_URL = 'https://api.forestadmin.com';
         const FOREST_SERVER_URL_SOURCE = ['FOREST_URL', 'FOREST_SERVER_URL'].find(
           name => process.env[name],
         );
@@ -45,8 +55,10 @@ module.exports = plan =>
           FOREST_APP_URL: resolveForestAppUrl(process.env.FOREST_APP_URL, FOREST_SERVER_URL),
           FOREST_ENV_SECRET: process.env.FOREST_ENV_SECRET,
           FOREST_SERVER_URL,
+          FOREST_SERVER_URL_FROM_SHELL: Boolean(SHELL[FOREST_SERVER_URL_SOURCE]),
           FOREST_SERVER_URL_SOURCE,
           FOREST_URL_IS_DEFAULT,
+          HOME_DIRECTORY: SHELL.HOME_DIRECTORY,
           RAILS_ENV: process.env.RAILS_ENV || process.env.RACK_ENV,
           RAW_FOREST_SERVER_URL: process.env.FOREST_SERVER_URL,
           SILENT: process.env.SILENT,

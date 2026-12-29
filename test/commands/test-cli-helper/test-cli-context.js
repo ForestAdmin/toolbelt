@@ -34,6 +34,10 @@ const makeEnvironmentVariablesReplacement = env => plan =>
     // TOKEN_PATH: undefined,
     // NOTICE: Makes test runner look for token in test temporary directory.
     TOKEN_PATH: process.cwd(),
+    HOME_DIRECTORY: process.cwd(),
+    FOREST_SERVER_URL: 'https://api.forestadmin.com',
+    FOREST_SERVER_URL_FROM_SHELL: true,
+    FOREST_URL_IS_DEFAULT: true,
     // FIXME: Overrides for this test.
     ...env,
   });

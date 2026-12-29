@@ -180,6 +180,8 @@ export default class StartCommand extends AbstractCommand {
       );
     }
 
+    if (!this.dryRun) await this.context.serverTrust.ensureTrusted();
+
     // Loaded into this process at startup, and inherited by every child otherwise: a `forest`
     // command run in a demo would then target the project of the `.env` it was started next to,
     // and an app would read dotenv 8's parse ahead of its own. The CLI's own settings stay, since

@@ -1,4 +1,5 @@
 import type Authenticator from './services/authenticator';
+import type ServerTrust from './services/server-trust';
 import type { Config } from '@oclif/core';
 
 import AbstractCommand from './abstract-command';
@@ -6,22 +7,32 @@ import AbstractCommand from './abstract-command';
 export default abstract class AbstractAuthenticatedCommand extends AbstractCommand {
   protected readonly authenticator: Authenticator;
 
+  private readonly serverTrust: ServerTrust;
+
   constructor(argv: string[], config: Config, plan?) {
     super(argv, config, plan);
 
-    const { assertPresent, authenticator } = this.context;
-    assertPresent({ authenticator });
+    const { assertPresent, authenticator, serverTrust } = this.context;
+    assertPresent({ authenticator, serverTrust });
 
     this.authenticator = authenticator;
+    this.serverTrust = serverTrust;
   }
 
   async run(): Promise<void> {
+    await this.serverTrust.ensureTrusted({ outputsJson: () => this.outputsJson() });
     await this.checkAuthentication();
     try {
       await this.runAuthenticated();
     } catch (error) {
       await this.handleAuthenticationErrors(error);
     }
+  }
+
+  private async outputsJson(): Promise<boolean> {
+    const { flags } = await this.parse();
+
+    return Boolean(flags.json) || flags.format === 'json';
   }
 
   protected abstract runAuthenticated(): Promise<void>;

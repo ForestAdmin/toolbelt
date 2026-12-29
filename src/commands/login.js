@@ -4,13 +4,15 @@ const AbstractCommand = require('../abstract-command').default;
 class LoginCommand extends AbstractCommand {
   constructor(argv, config, plan) {
     super(argv, config, plan);
-    const { assertPresent, authenticator } = this.context;
-    assertPresent({ authenticator });
+    const { assertPresent, authenticator, serverTrust } = this.context;
+    assertPresent({ authenticator, serverTrust });
     this.authenticator = authenticator;
+    this.serverTrust = serverTrust;
   }
 
   async run() {
     const { flags: config } = await this.parse(LoginCommand);
+    await this.serverTrust.ensureTrusted();
     await this.authenticator.tryLogin(config);
   }
 }
