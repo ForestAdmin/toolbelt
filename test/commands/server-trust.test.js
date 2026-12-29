@@ -10,7 +10,9 @@ const AbstractAuthenticatedCommand = require('../../src/abstract-authenticated-c
 const LoginCommand = require('../../src/commands/login');
 const LogoutCommand = require('../../src/commands/logout');
 const ProjectsCommand = require('../../src/commands/projects');
+const ProjectsGetCommand = require('../../src/commands/projects/get').default;
 const SemanticLayerGetCommand = require('../../src/commands/semantic-layer/get').default;
+const SemanticLayerPushCommand = require('../../src/commands/semantic-layer/push').default;
 const StartCommand = require('../../src/commands/start').default;
 const { runStep } = require('../../src/services/process-runner');
 
@@ -192,6 +194,28 @@ describe('the server receiving the credentials', () => {
           expect(runStep).not.toHaveBeenCalled();
         },
       );
+
+      it.each([
+        ['semantic-layer:push', SemanticLayerPushCommand, ['--yes', '--json']],
+        ['projects', ProjectsCommand, ['--format', 'json']],
+        ['projects', ProjectsCommand, ['--format=json']],
+        ['projects:get', ProjectsGetCommand, ['1', '-f', 'json']],
+      ])('asks nothing and stops %s when it outputs JSON', async (name, command, args) => {
+        expect.assertions(3);
+
+        await expect(run(command, args, { terminal: true })).rejects.toThrow('cannot ask for it');
+        expect(inquirer.prompt).not.toHaveBeenCalled();
+        expect(requests).toHaveLength(0);
+      });
+
+      it('still asks when the output is a table', async () => {
+        expect.assertions(1);
+        answer(true);
+
+        await run(ProjectsCommand, ['--format', 'table'], { terminal: true });
+
+        expect(inquirer.prompt).toHaveBeenCalledTimes(1);
+      });
 
       it('shows the server and declines by default', async () => {
         expect.assertions(1);

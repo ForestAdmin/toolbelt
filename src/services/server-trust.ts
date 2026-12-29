@@ -61,14 +61,14 @@ export default class ServerTrust {
     this.process = process;
   }
 
-  async ensureTrusted(): Promise<void> {
+  async ensureTrusted({ jsonOutput = false } = {}): Promise<void> {
     const origin = this.parseOrigin();
 
     if (OFFICIAL_ORIGINS.includes(origin)) return;
     if (this.env.FOREST_SERVER_URL_FROM_SHELL) return;
     if (this.readConfirmedOrigins().includes(origin)) return;
 
-    await this.confirm(origin);
+    await this.confirm(origin, jsonOutput);
     this.remember(origin);
   }
 
@@ -84,10 +84,8 @@ export default class ServerTrust {
     return path.join(this.env.HOME_DIRECTORY, '.forest.d', 'confirmed-servers.json');
   }
 
-  private get canAsk(): boolean {
-    return Boolean(
-      this.process.stdin.isTTY && this.process.stdout.isTTY && !this.logger.reserveStdout,
-    );
+  private get hasTerminal(): boolean {
+    return Boolean(this.process.stdin.isTTY && this.process.stdout.isTTY);
   }
 
   private parseOrigin(): string {
@@ -103,15 +101,15 @@ export default class ServerTrust {
     return url.origin;
   }
 
-  private async confirm(origin: string): Promise<void> {
+  private async confirm(origin: string, jsonOutput: boolean): Promise<void> {
     const advice =
       `If you trust this server, set ${this.variable} in your shell or in your CI variables ` +
       'instead of the .env file.';
 
-    if (!this.canAsk) {
+    if (jsonOutput || !this.hasTerminal) {
       refuse(
         `The .env file of this folder sets the Forest server to ${origin}. ` +
-          `Forest CLI needs your confirmation to send your credentials there, and there is no terminal to ask. ${advice}`,
+          `Forest CLI needs your confirmation to send your credentials there, and cannot ask for it in JSON mode or without a terminal. ${advice}`,
       );
     }
 

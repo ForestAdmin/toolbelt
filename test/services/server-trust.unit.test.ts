@@ -16,16 +16,10 @@ describe('services > server trust', () => {
 
   const setup = (
     url: string,
-    {
-      fromShell = false,
-      stdin = true,
-      stdout = true,
-      reserveStdout = false,
-      homeDirectory = home,
-    } = {},
+    { fromShell = false, stdin = true, stdout = true, homeDirectory = home } = {},
   ) => {
     const prompt = jest.fn().mockResolvedValue({ confirmed: true });
-    const logger = { reserveStdout, warn: jest.fn() };
+    const logger = { warn: jest.fn() };
     const serverTrust = new ServerTrust({
       assertPresent: jest.fn(),
       env: {
@@ -109,13 +103,20 @@ describe('services > server trust', () => {
     },
   );
 
-  it.each([{ stdin: false }, { stdout: false }, { reserveStdout: true }])(
+  it.each([{ stdin: false }, { stdout: false }, { jsonOutput: true }])(
     'asks nothing and stops with %j',
-    async options => {
+    async ({
+      jsonOutput,
+      ...terminal
+    }: {
+      jsonOutput?: boolean;
+      stdin?: boolean;
+      stdout?: boolean;
+    }) => {
       expect.assertions(2);
-      const { serverTrust, prompt } = setup('https://forest.example.com', options);
+      const { serverTrust, prompt } = setup('https://forest.example.com', terminal);
 
-      await expect(serverTrust.ensureTrusted()).rejects.toThrow('no terminal to ask');
+      await expect(serverTrust.ensureTrusted({ jsonOutput })).rejects.toThrow('cannot ask for it');
       expect(prompt).not.toHaveBeenCalled();
     },
   );

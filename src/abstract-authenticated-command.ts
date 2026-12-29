@@ -20,13 +20,21 @@ export default abstract class AbstractAuthenticatedCommand extends AbstractComma
   }
 
   async run(): Promise<void> {
-    await this.serverTrust.ensureTrusted();
+    await this.serverTrust.ensureTrusted({ jsonOutput: this.requestsJson });
     await this.checkAuthentication();
     try {
       await this.runAuthenticated();
     } catch (error) {
       await this.handleAuthenticationErrors(error);
     }
+  }
+
+  private get requestsJson(): boolean {
+    return this.argv.some(
+      (argument, index) =>
+        /^(--json|--format=json|-f=?json)$/.test(argument) ||
+        (argument === 'json' && /^(--format|-f)$/.test(this.argv[index - 1])),
+    );
   }
 
   protected abstract runAuthenticated(): Promise<void>;
