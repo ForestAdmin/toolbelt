@@ -1,3 +1,10 @@
+## [5.34.3](https://github.com/ForestAdmin/toolbelt/compare/v5.34.2...v5.34.3) (2026-12-30)
+
+
+### Bug Fixes
+
+* **semantic-layer:** show control characters as text in the command output ([#883](https://github.com/ForestAdmin/toolbelt/issues/883)) ([e61eef7](https://github.com/ForestAdmin/toolbelt/commit/e61eef749654ca48452a0ed1644723dd911e6dc0))
+
 ## [5.34.2](https://github.com/ForestAdmin/toolbelt/compare/v5.34.1...v5.34.2) (2026-12-29)
 
 
