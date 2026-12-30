@@ -17,6 +17,7 @@ import {
   recordPushed,
   writePullState,
 } from '../../services/semantic-layer-files';
+import { toVisibleLine, toVisibleText } from '../../utils/visible-text';
 
 const MAX_BATCH_WRITES = 1000;
 
@@ -234,7 +235,7 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
     }
     if (skipped.length) {
       this.logger.warn('Skipped, changed in Forest since your pull:');
-      skipped.forEach(change => this.log(`  ${describeChange(change)}`));
+      skipped.forEach(change => this.log(`  ${toVisibleLine(describeChange(change))}`));
     }
   }
 
@@ -297,7 +298,7 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
       if (pushedBefore)
         this.logger.warn(`${pushedBefore} descriptions were pushed before this error.`);
       invalidWriteProblems(error, batch, writes).forEach(({ file, element, message }) =>
-        this.logger.error(`${element?.label ?? file}: ${message}`),
+        this.logger.error(toVisibleLine(`${element?.label ?? file}: ${message}`)),
       );
       return this.failOnApiError(error, 'An element was removed from the production environment.');
     }
@@ -310,7 +311,7 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
       }: changed in Forest during the push, run the command again.`,
     );
     refusedChanges(error, batch, writes).forEach(change =>
-      this.logger.error(describeChange(change)),
+      this.logger.error(toVisibleLine(describeChange(change))),
     );
 
     return this.exit(1);
@@ -320,9 +321,9 @@ export default class SemanticLayerPushCommand extends AbstractSemanticLayerComma
     this.log('');
     this.log(this.chalk.bold('Changes'));
     changes.forEach(({ element, description, text }) => {
-      this.log(`  ${element.label}`);
-      if (description.text) this.log(this.chalk.red(`    - ${description.text}`));
-      this.log(this.chalk.green(`    + ${text}`));
+      this.log(`  ${toVisibleLine(element.label)}`);
+      if (description.text) this.log(this.chalk.red(`    - ${toVisibleText(description.text, 6)}`));
+      this.log(this.chalk.green(`    + ${toVisibleText(text, 6)}`));
     });
 
     if (conflicts.length)

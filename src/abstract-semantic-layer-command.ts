@@ -17,13 +17,14 @@ import {
 import SemanticLayerManager from './services/semantic-layer-manager';
 import withCurrentProject from './services/with-current-project';
 import mapInBatches from './utils/map-in-batches';
+import { toVisibleLine } from './utils/visible-text';
 
 function describeApiError(status: number, response?: { body?: unknown; text?: string }): string {
   // A non-JSON error page (from a gateway) leaves `body` empty and only fills `text`.
   const hasJsonBody = response?.body && Object.keys(response.body).length > 0;
   const detail = extractDetail(hasJsonBody ? response.body : response?.text).replace(/\.$/, '');
 
-  return `${detail} (HTTP ${status})`;
+  return `${toVisibleLine(detail)} (HTTP ${status})`;
 }
 
 export default abstract class AbstractSemanticLayerCommand extends AbstractAuthenticatedCommand {
@@ -62,7 +63,7 @@ export default abstract class AbstractSemanticLayerCommand extends AbstractAuthe
 
     return {
       manager: new SemanticLayerManager(Number(config.projectId), Number(production.id)),
-      productionName: production.name,
+      productionName: toVisibleLine(production.name),
       projectId: Number(config.projectId),
     };
   }
@@ -142,7 +143,7 @@ export default abstract class AbstractSemanticLayerCommand extends AbstractAuthe
   protected logListSection(title: string, lines: string[]): void {
     this.log('');
     this.log(this.chalk.bold(title));
-    (lines.length ? lines : ['None.']).forEach(line => this.log(`  ${line}`));
+    (lines.length ? lines : ['None.']).forEach(line => this.log(`  ${toVisibleLine(line)}`));
   }
 
   private async checkFile(

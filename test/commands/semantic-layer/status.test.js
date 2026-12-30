@@ -1179,4 +1179,34 @@ describe('semantic-layer:status', () => {
         });
       }));
   });
+
+  describe('when names hold control characters', () => {
+    it('shows them as text in every section and exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, {
+          orders: { ...ordersFile, actions: { 'Relase\rtransfer': 'Sends it' } },
+        });
+
+        return runStatus(directory, {
+          api: statusApi({
+            orders: {
+              ...ordersLayer,
+              actions: { 'Release\rtransfer': neverDescribed },
+              fields: {
+                ...ordersLayer.fields,
+                status: described('Shipping state', 12, { ...bob, lastName: 'Other\n' }),
+              },
+            },
+          }),
+          std: [
+            {
+              out: '  orders › action Relase\\rtransfer: unknown action. Did you mean "Release\\rtransfer"?',
+            },
+            { out: '  orders › field status, by Bob Other\\n on ' },
+            { not: '\r' },
+          ],
+          exitCode: 1,
+        });
+      }));
+  });
 });

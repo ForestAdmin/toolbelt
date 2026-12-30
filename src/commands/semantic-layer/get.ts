@@ -6,9 +6,10 @@ import type {
 import { Flags } from '@oclif/core';
 
 import AbstractSemanticLayerCommand from '../../abstract-semantic-layer-command';
+import { toVisibleLine, toVisibleText } from '../../utils/visible-text';
 
 function describedLine(name: string, description: SemanticLayerDescription): string {
-  return `  ${name}: ${description.text ?? '(no description)'}`;
+  return `  ${toVisibleLine(name)}: ${toVisibleText(description.text ?? '(no description)', 4)}`;
 }
 
 export default class SemanticLayerGetCommand extends AbstractSemanticLayerCommand {

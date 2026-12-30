@@ -4,6 +4,7 @@ import { Args, Flags } from '@oclif/core';
 
 import AbstractSemanticLayerCommand from '../../abstract-semantic-layer-command';
 import readStdin from '../../utils/read-stdin';
+import { toVisibleText } from '../../utils/visible-text';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -162,8 +163,8 @@ export default class SemanticLayerPatchCommand extends AbstractSemanticLayerComm
     }
 
     this.logger.success(`${element.label} described in ${this.chalk.bold(productionName)}.`);
-    this.log(`Before: ${before.text ?? '(none)'}`);
-    this.log(`After:  ${after.text}`);
+    this.log(`Before: ${toVisibleText(before.text ?? '(none)', 8)}`);
+    this.log(`After:  ${toVisibleText(after.text, 8)}`);
   }
 
   private async readText(text: string): Promise<string> {

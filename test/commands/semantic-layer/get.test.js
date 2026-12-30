@@ -208,4 +208,41 @@ describe('semantic-layer:get', () => {
         exitCode: 1,
       }));
   });
+
+  describe('when names and descriptions hold control characters or several lines', () => {
+    const styledLayer = {
+      collection: described('Customer\u001b[1m orders\nSecond line'),
+      fields: { 'sta\rtus': described('Order state') },
+      actions: {},
+      workflows: [{ id: WORKFLOW_ID, name: 'KYC\nreview', description: neverDescribed }],
+    };
+    const styledApi = () => [
+      () => getEnvironmentListValid(),
+      () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, styledLayer),
+    ];
+
+    it('shows them as text, and indents the lines after the first', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerGetCommand,
+        commandArgs: ['-p', '2', '-c', 'orders'],
+        api: styledApi(),
+        std: [
+          { out: '  orders: Customer\\u001b[1m orders\n    Second line\n' },
+          { out: '  sta\\rtus: Order state' },
+          { out: `  ${WORKFLOW_ID} (KYC\\nreview): (no description)` },
+        ],
+      }));
+
+    it('leaves them unchanged with --json', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerGetCommand,
+        commandArgs: ['-p', '2', '-c', 'orders', '--json'],
+        api: styledApi(),
+        std: [{ out: styledLayer }],
+      }));
+  });
 });
