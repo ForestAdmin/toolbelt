@@ -135,6 +135,69 @@ export type Manifest = {
   files: string[];
 };
 
+const REQUEST_TIMEOUT = { response: 15000, deadline: 30000 }; // don't hang on a stalled connection
+
+const looksLikeCommitSha = (ref: string) => /^[0-9a-f]{7,40}$/i.test(ref);
+
+/** What `git check-ref-format --branch` refuses, plus `%` and `#`, which git allows. */
+const INVALID_REF =
+  /^@?$|^[-/.]|[\s\p{Cc}~^:?*[\\%#]|\.\.|\/\/|\/\.|@\{|\.lock(?:\/|$)|[/.]$/u;
+/** Pull requests, and `git describe` names (`v1-2-gabcdef0`), which git reads as a commit. */
+const NEITHER_BRANCH_NOR_TAG = /^pull\/|^refs\/(?!heads\/|tags\/)|-g[0-9a-f]{4,}$/i;
+const INVALID_REF_MESSAGE = `--ref must be a branch, a tag or a commit SHA of ${MARKETPLACE_REPO}.`;
+
+/** The marketplace is published from `main`, so a pinned commit has to be on it. */
+async function assertCommitIsPublished(sha: string): Promise<void> {
+  let status: string | undefined;
+  try {
+    const { body } = await superagent
+      .get(`https://api.github.com/repos/${MARKETPLACE_REPO}/compare/main...${sha}`)
+      .set('User-Agent', 'forest-cli') // GitHub's API answers 403 without one
+      .timeout(REQUEST_TIMEOUT);
+    status = body.status;
+  } catch (err) {
+    if (err.status !== 404) {
+      throw new Error(
+        `Could not check commit "${sha}" on GitHub: ${err.message}. ` +
+          'Retry later, or pass a branch or a tag as --ref.',
+      );
+    }
+  }
+  if (status !== 'identical' && status !== 'behind') {
+    throw new Error(
+      `Commit "${sha}" is not on the main branch of ${MARKETPLACE_REPO}. Check the --ref value.`,
+    );
+  }
+}
+
+/** `parse` of the `--ref` flag: returns the ref unchanged, or throws. */
+export async function parseMarketplaceRef(ref: string): Promise<string> {
+  if (INVALID_REF.test(ref) || NEITHER_BRANCH_NOR_TAG.test(ref)) {
+    throw new Error(INVALID_REF_MESSAGE);
+  }
+  if (looksLikeCommitSha(ref)) await assertCommitIsPublished(ref);
+
+  return ref;
+}
+
+function archiveUrl(gitPath: string): string {
+  const root = `https://codeload.github.com/${MARKETPLACE_REPO}/tar.gz/`;
+  const { href } = new URL(root + gitPath.split('/').map(encodeURIComponent).join('/'));
+  if (!href.startsWith(root)) throw new Error(INVALID_REF_MESSAGE);
+
+  return href;
+}
+
+/** Full names, so that a short name only ever means a branch or a tag. */
+const archiveUrls = (ref: string) =>
+  (looksLikeCommitSha(ref) || ref.startsWith('refs/')
+    ? [ref]
+    : [`refs/heads/${ref}`, `refs/tags/${ref}`]
+  ).map(archiveUrl);
+
+const downloadArchive = (url: string) =>
+  superagent.get(url).timeout(REQUEST_TIMEOUT).responseType('blob');
+
 /**
  * Download + extract the marketplace tarball at `ref`. Returns the extracted root dir and a
  * `cleanup` the caller must run (in a finally) to delete the temp dir — otherwise every
@@ -148,14 +211,13 @@ export async function fetchMarketplace(
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'forest-skills-'));
   const cleanup = () => fs.rmSync(tmp, { recursive: true, force: true });
   try {
-    // Generic archive path (not `refs/heads/…`) so `ref` accepts branches, tags, and SHAs alike.
-    const url = `https://codeload.github.com/${MARKETPLACE_REPO}/tar.gz/${ref}`;
+    const [url, fallbackUrl] = archiveUrls(ref);
     let res;
     try {
-      res = await superagent
-        .get(url)
-        .timeout({ response: 15000, deadline: 30000 }) // don't hang forever on a stalled connection
-        .responseType('blob');
+      res = await downloadArchive(url).catch(err => {
+        if (err.status === 404 && fallbackUrl) return downloadArchive(fallbackUrl);
+        throw err;
+      });
     } catch (err) {
       if (err.status === 404) {
         throw new Error(
@@ -478,8 +540,6 @@ function runCli(
 export function hasPluginCli(agent: PluginAgent): boolean {
   return runCli(PLUGIN_BINS[agent], ['--version'], VERSION_CHECK_TIMEOUT_MS).ok;
 }
-
-const looksLikeCommitSha = (ref: string) => /^[0-9a-f]{7,40}$/i.test(ref);
 
 /**
  * Marketplace source for an agent CLI. Both read the same `.claude-plugin/marketplace.json`.

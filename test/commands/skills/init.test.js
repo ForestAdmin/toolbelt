@@ -578,5 +578,20 @@ describe('skills:init', () => {
         fs.rmSync(projectDir, { recursive: true, force: true });
       }
     });
+
+    it('is refused before any agent is set up when it is not a valid git reference', async () => {
+      expect.hasAssertions();
+      mockPipeline();
+
+      await testCli({
+        commandClass: SkillsInitCommand,
+        commandArgs: ['--agent', 'claude', '--agent', 'cursor', '--ref', 'a..b'],
+        exitMessage:
+          'Parsing --ref \n\t--ref must be a branch, a tag or a commit SHA of ForestAdmin/ai-marketplace.\nSee more help with --help',
+      });
+
+      expect(installPlugins).not.toHaveBeenCalled();
+      expect(fetchMarketplace).not.toHaveBeenCalled();
+    });
   });
 });

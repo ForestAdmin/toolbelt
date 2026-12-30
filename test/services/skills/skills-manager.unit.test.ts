@@ -20,6 +20,7 @@ import {
   manifestAgents,
   manifestRefs,
   mergeBlock,
+  parseMarketplaceRef,
   readManifest,
   refsAfter,
   removeStaleSkillFiles,
@@ -44,6 +45,18 @@ function mockHttp(outcome: { body?: Buffer } | Record<string, unknown>, { fails 
       responseType: () => (fails ? Promise.reject(outcome) : Promise.resolve(outcome)),
     }),
   });
+}
+
+const setHeader = jest.fn();
+
+// superagent's `get().set().timeout()` resolving to a JSON `body`, or rejecting with an error.
+function mockJson(body: Record<string, unknown>, { fails = false } = {}) {
+  httpGet.mockReset();
+  setHeader.mockReset();
+  setHeader.mockReturnValue({
+    timeout: () => (fails ? Promise.reject(body) : Promise.resolve({ body })),
+  });
+  httpGet.mockReturnValue({ set: setHeader });
 }
 
 // The temp dir `fetchMarketplace` creates, so a test can check it is gone afterwards.
@@ -828,17 +841,172 @@ describe('skills-manager', () => {
     });
   });
 
+  describe('parseMarketplaceRef', () => {
+    const expected = `--ref must be a branch, a tag or a commit SHA of ${MARKETPLACE_REPO}.`;
+    const sha = 'a0a505f3c1d2a0a505f3c1d2a0a505f3c1d2a0a5';
+
+    it.each([
+      'main',
+      'feature/deploy-targets',
+      'v2.1.0',
+      'build+1@next',
+      'été',
+      'refs/heads/main',
+      'refs/tags/v2.1.0',
+    ])('keeps the branch or tag name "%s" without any request', async ref => {
+      expect.assertions(2);
+      httpGet.mockReset();
+      await expect(parseMarketplaceRef(ref)).resolves.toBe(ref);
+      expect(httpGet).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      '',
+      '@',
+      '..',
+      'a/../b',
+      'a..b',
+      '%2e%2e/b',
+      'a%2Fb',
+      'a?b',
+      'a#b',
+      'a b',
+      'a\tb',
+      'a\\b',
+      'a~1',
+      'a^0',
+      'a:b',
+      'a*',
+      'a[b',
+      'a@{1}',
+      '-a',
+      '/a',
+      'a/',
+      'a//b',
+      '.a',
+      'a/.b',
+      'a.',
+      'a.lock',
+      'a.lock/b',
+      'pull/1/head',
+      'refs/pull/1/head',
+      'refs/other/a',
+      'v1-2-gabcdef0',
+      'refs/tags/v1-2-gABCD',
+    ])('refuses "%s" without any request', async ref => {
+      expect.assertions(2);
+      httpGet.mockReset();
+      await expect(parseMarketplaceRef(ref)).rejects.toThrow(expected);
+      expect(httpGet).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['identical', sha],
+      ['behind', sha],
+      ['behind', sha.slice(0, 7)],
+    ])('keeps a commit that is %s to main (%s)', async (status, ref) => {
+      expect.assertions(3);
+      mockJson({ status });
+      await expect(parseMarketplaceRef(ref)).resolves.toBe(ref);
+      expect(httpGet).toHaveBeenCalledWith(
+        `https://api.github.com/repos/${MARKETPLACE_REPO}/compare/main...${ref}`,
+      );
+      // GitHub's API answers 403 to a request that has none.
+      expect(setHeader).toHaveBeenCalledWith('User-Agent', 'forest-cli');
+    });
+
+    it.each(['ahead', 'diverged'])('refuses a commit that is %s from main', async status => {
+      expect.assertions(1);
+      mockJson({ status });
+      await expect(parseMarketplaceRef(sha)).rejects.toThrow(
+        `Commit "${sha}" is not on the main branch of ${MARKETPLACE_REPO}. Check the --ref value.`,
+      );
+    });
+
+    it('refuses a commit GitHub does not know', async () => {
+      expect.assertions(1);
+      mockJson({ status: 404 }, { fails: true });
+      await expect(parseMarketplaceRef(sha)).rejects.toThrow(
+        `Commit "${sha}" is not on the main branch of ${MARKETPLACE_REPO}. Check the --ref value.`,
+      );
+    });
+
+    it('refuses a commit it could not look up, with the cause', async () => {
+      expect.assertions(1);
+      mockJson({ status: 403, message: 'rate limit exceeded' }, { fails: true });
+      await expect(parseMarketplaceRef(sha)).rejects.toThrow(
+        `Could not check commit "${sha}" on GitHub: rate limit exceeded. Retry later, or pass a branch or a tag as --ref.`,
+      );
+    });
+  });
+
   describe('fetchMarketplace', () => {
+    const archive = `https://codeload.github.com/${MARKETPLACE_REPO}/tar.gz`;
+
+    // `answers` maps each archive URL to its outcome; any other URL is a 404.
+    function mockArchives(answers: Record<string, unknown>) {
+      httpGet.mockReset();
+      httpGet.mockImplementation(url => ({
+        timeout: () => ({
+          responseType: () =>
+            url in answers ? Promise.resolve(answers[url]) : Promise.reject({ status: 404 }),
+        }),
+      }));
+    }
+
+    function marketplaceArchive(): Buffer {
+      const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-tarball-'));
+      try {
+        fs.mkdirSync(path.join(staging, 'ai-marketplace-x'));
+        const tgz = path.join(staging, 'bundle.tgz');
+        tar.c({ gzip: true, file: tgz, cwd: staging, sync: true }, ['ai-marketplace-x']);
+
+        return fs.readFileSync(tgz);
+      } finally {
+        fs.rmSync(staging, { recursive: true, force: true });
+      }
+    }
+
+    const sha = 'a0a505f3c1d2a0a505f3c1d2a0a505f3c1d2a0a5';
+
+    it.each([
+      ['a branch', 'main', ['refs/heads/main']],
+      ['a branch with a slash', 'feature/a', ['refs/heads/feature/a']],
+      ['a branch with special characters', 'a+b/é', ['refs/heads/a%2Bb/%C3%A9']],
+      ['a tag, after looking for a branch', 'v1', ['refs/heads/v1', 'refs/tags/v1']],
+      ['a full branch name', 'refs/heads/main', ['refs/heads/main']],
+      ['a full tag name', 'refs/tags/v1', ['refs/tags/v1']],
+      ['a commit', sha, [sha]],
+    ])('downloads %s', async (_, ref, paths) => {
+      expect.assertions(2);
+      const urls = paths.map(name => `${archive}/${name}`);
+      mockArchives({ [urls[urls.length - 1]]: { body: marketplaceArchive() } });
+      const { root, cleanup } = await fetchMarketplace(ref);
+      cleanup();
+      expect(path.basename(root)).toBe('ai-marketplace-x');
+      expect(httpGet.mock.calls).toStrictEqual(urls.map(url => [url]));
+    });
+
+    it('requests nothing outside the archives of the marketplace', async () => {
+      expect.assertions(2);
+      mockArchives({});
+      await expect(fetchMarketplace('../../../other')).rejects.toThrow(
+        `--ref must be a branch, a tag or a commit SHA of ${MARKETPLACE_REPO}.`,
+      );
+      expect(httpGet).not.toHaveBeenCalled();
+    });
+
     it('names the --ref when the marketplace has no such ref, and removes its temp dir', async () => {
       expect.assertions(3);
-      mockHttp({ status: 404 }, { fails: true });
+      mockArchives({});
       const tempDir = spyOnTempDir();
       await expect(fetchMarketplace('nope')).rejects.toThrow(
         `Forest marketplace ref "nope" not found in ${MARKETPLACE_REPO}. Check the --ref value.`,
       );
-      expect(httpGet).toHaveBeenCalledWith(
-        `https://codeload.github.com/${MARKETPLACE_REPO}/tar.gz/nope`,
-      );
+      expect(httpGet.mock.calls).toStrictEqual([
+        [`${archive}/refs/heads/nope`],
+        [`${archive}/refs/tags/nope`],
+      ]);
       expect(fs.existsSync(tempDir())).toBe(false);
     });
 

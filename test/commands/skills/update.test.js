@@ -349,6 +349,29 @@ describe('skills:update', () => {
     });
   });
 
+  describe('when --ref is not a valid git reference', () => {
+    it('is refused before any agent is refreshed', async () => {
+      expect.hasAssertions();
+      mockPipeline();
+
+      await testCli({
+        commandClass: SkillsUpdateCommand,
+        commandArgs: ['--ref', 'a..b'],
+        files: [
+          {
+            name: '.forest/skills-manifest.json',
+            content: previousManifest('main', [], ['claude', 'cursor']),
+          },
+        ],
+        exitMessage:
+          'Parsing --ref \n\t--ref must be a branch, a tag or a commit SHA of ForestAdmin/ai-marketplace.\nSee more help with --help',
+      });
+
+      expect(upgradePlugins).not.toHaveBeenCalled();
+      expect(fetchMarketplace).not.toHaveBeenCalled();
+    });
+  });
+
   describe('when one agent CLI fails outright', () => {
     it('still refreshes the other agents and rewrites the manifest', async () => {
       expect.hasAssertions();

@@ -16,6 +16,7 @@ import {
   manifestAgents,
   manifestRefs,
   mergeBlock,
+  parseMarketplaceRef,
   readManifest,
   refsAfter,
   removeStaleSkillFiles,
@@ -32,7 +33,11 @@ export default class SkillsUpdateCommand extends AbstractCommand {
     'left untouched.';
 
   static override flags = {
-    ref: Flags.string({ description: 'Marketplace version (git ref).', default: 'main' }),
+    ref: Flags.string({
+      description: 'Marketplace version: a branch, a tag, or a commit SHA of the main branch.',
+      default: 'main',
+      parse: parseMarketplaceRef,
+    }),
   };
 
   async run(): Promise<void> {
