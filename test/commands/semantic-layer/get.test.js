@@ -235,7 +235,7 @@ describe('semantic-layer:get', () => {
         ],
       }));
 
-    it('shows the project names of the list to choose from as text', () =>
+    it('shows the project names of the list to choose from as text, and keeps one with no name', () =>
       testCli({
         env: testEnvWithoutSecret,
         token: 'any',
@@ -249,6 +249,7 @@ describe('semantic-layer:get', () => {
                 data: [
                   { type: 'projects', id: '1', attributes: { name: 'First\rproject' } },
                   { type: 'projects', id: '2', attributes: { name: 'Projet été' } },
+                  { type: 'projects', id: '3', attributes: { name: null } },
                 ],
               }),
           ...styledApi(),
@@ -263,6 +264,7 @@ describe('semantic-layer:get', () => {
                 choices: [
                   { name: 'First\\rproject', value: '1' },
                   { name: 'Projet été', value: '2' },
+                  { name: '', value: '3' },
                 ],
               },
             ],

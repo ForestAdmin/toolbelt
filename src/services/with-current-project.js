@@ -37,7 +37,7 @@ module.exports = async function withCurrentProject(config) {
         message: 'Select your project',
         type: 'list',
         choices: projects.map(project => ({
-          name: toVisibleLine(project.name),
+          name: toVisibleLine(project.name || ''),
           value: project.id,
         })),
       },
