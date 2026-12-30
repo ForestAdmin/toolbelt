@@ -11,6 +11,11 @@ describe('visible text', () => {
       ['an 8-bit control character', 'a\u009bb', 'a\\u009bb'],
       ['a direction override', 'a\u202eb', 'a\\u202eb'],
       ['a direction isolate', 'a\u2066b\u2069', 'a\\u2066b\\u2069'],
+      ['a zero-width space', 'a\u200bb', 'a\\u200bb'],
+      ['a soft hyphen', 'a\u00adb', 'a\\u00adb'],
+      ['a byte order mark', '\ufeffab', '\\ufeffab'],
+      ['a line separator', 'a\u2028b', 'a\\u2028b'],
+      ['a tag character', 'a\u{e0061}b', 'a\\udb40\\udc61b'],
     ])('shows %s as text', (_, text, expected) => {
       expect.assertions(1);
       expect(toVisibleLine(text)).toBe(expected);
@@ -19,6 +24,8 @@ describe('visible text', () => {
     it.each([
       ['accents', 'Numéro de référence, e\u0301'],
       ['emojis made of several characters', '👩‍💻 🇫🇷 ❤️'],
+      ['flags of regions', 'a 🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f} b'],
+      ['narrow spaces', 'Prix\u202f: 10\u00a0€'],
       ['right-to-left text', 'حالة الطلب \u200fשלום'],
       ['an empty text', ''],
     ])('keeps %s', (_, text) => {

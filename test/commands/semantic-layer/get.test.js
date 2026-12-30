@@ -235,6 +235,43 @@ describe('semantic-layer:get', () => {
         ],
       }));
 
+    it('shows the project names of the list to choose from as text', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerGetCommand,
+        commandArgs: ['-c', 'orders'],
+        api: [
+          () =>
+            serverApi()
+              .get('/api/projects')
+              .reply(200, {
+                data: [
+                  { type: 'projects', id: '1', attributes: { name: 'First\rproject' } },
+                  { type: 'projects', id: '2', attributes: { name: 'Projet été' } },
+                ],
+              }),
+          ...styledApi(),
+        ],
+        prompts: [
+          {
+            in: [
+              {
+                name: 'project',
+                message: 'Select your project',
+                type: 'list',
+                choices: [
+                  { name: 'First\\rproject', value: '1' },
+                  { name: 'Projet été', value: '2' },
+                ],
+              },
+            ],
+            out: { project: '2' },
+          },
+        ],
+        std: [{ out: 'Semantic layer of orders in name2' }],
+      }));
+
     it('leaves them unchanged with --json', () =>
       testCli({
         env: testEnvWithoutSecret,

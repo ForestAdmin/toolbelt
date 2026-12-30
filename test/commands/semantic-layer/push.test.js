@@ -1222,7 +1222,7 @@ describe('semantic-layer:push', () => {
     const styledFile = { ...ordersFile, fields: { id: '', status: styledStatus } };
     const styledLayer = {
       ...ordersLayer,
-      fields: { id: neverDescribed, status: described('Order\r state', 11) },
+      fields: { id: neverDescribed, status: described('Order\r state\nBefore', 11) },
     };
     const styledWrite = { ...statusWrite, text: styledStatus };
 
@@ -1244,6 +1244,7 @@ describe('semantic-layer:push', () => {
               out: [
                 '  orders › field status',
                 '    - Order\\r state',
+                '      Before',
                 '    + Shipping\\u001b[1m state\\r',
                 '      Second line 🚚 é',
               ].join('\n'),
@@ -1283,7 +1284,7 @@ describe('semantic-layer:push', () => {
                     collection: 'orders',
                     type: 'field',
                     name: 'status',
-                    before: 'Order\r state',
+                    before: 'Order\r state\nBefore',
                     after: styledStatus,
                   },
                 ],
@@ -1298,21 +1299,23 @@ describe('semantic-layer:push', () => {
 
     it('shows the elements and reasons of a refused batch as text', () =>
       inTemporaryDirectory(directory => {
-        writeFiles(directory, { ...ordersFile, fields: { id: '', status: 'Shipping state' } });
+        const name = 'Release\ntransfer';
+        const element = { type: 'action', collectionName: 'orders', elementName: name };
+        writeFiles(directory, { ...ordersFile, actions: { [name]: 'Sends it' } });
 
         return runPush(directory, {
           args: ['--yes'],
           api: [
-            ...statusApi(),
+            ...statusApi({ ...ordersLayer, actions: { [name]: neverDescribed } }),
             batchApi(
-              [statusWrite],
+              [{ element, baseVersionId: null, text: 'Sends it' }],
               [
                 422,
                 {
                   errors: [
                     {
                       detail: 'Refused\rwrites',
-                      meta: { invalid: [{ element: statusElement, reason: 'locked\rnow' }] },
+                      meta: { invalid: [{ element, reason: 'locked\rnow' }] },
                     },
                   ],
                 },
@@ -1320,7 +1323,7 @@ describe('semantic-layer:push', () => {
             ),
           ],
           std: [
-            { err: '× orders › field status: locked\\rnow' },
+            { err: '× orders › action Release\\ntransfer: locked\\rnow' },
             { err: '× Refused\\rwrites (HTTP 422)' },
             { not: '\r' },
           ],
