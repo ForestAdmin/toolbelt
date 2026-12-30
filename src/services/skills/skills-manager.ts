@@ -157,24 +157,27 @@ async function assertCommitIsPublished(sha: string): Promise<void> {
     status = body.status;
   } catch (err) {
     if (err.status !== 404) {
+      const cause = err.response?.body?.message ?? err.message;
       throw new Error(
-        `Could not check commit "${sha}" on GitHub: ${
-          err.response?.body?.message ?? err.message
-        }. ` + 'Retry later, or pass a branch or a tag as --ref.',
+        `Could not check commit "${sha}" on GitHub: ${cause}. ` +
+          'Retry later, or pass a branch or a tag as --ref.',
       );
     }
   }
   if (status !== 'identical' && status !== 'behind') {
     throw new Error(
-      `Commit "${sha}" is not on the main branch of ${MARKETPLACE_REPO}. Check the --ref value.`,
+      `Commit "${sha}" is not on the main branch of ${MARKETPLACE_REPO}. ` +
+        `For a branch or a tag of that name, pass refs/heads/${sha} or refs/tags/${sha}.`,
     );
   }
 }
 
-/** `parse` of the `--ref` flag. Returns the short name, the only one the plugin CLIs resolve. */
-export async function parseMarketplaceRef(value: string): Promise<string> {
-  const ref = value.replace(/^refs\/(?:heads|tags)\//, '');
-  if (INVALID_REF.test(ref) || NEITHER_BRANCH_NOR_TAG.test(ref)) {
+const shortName = (ref: string) => ref.replace(/^refs\/(?:heads|tags)\//, '');
+
+/** `parse` of the `--ref` flag: returns the ref unchanged, or throws. */
+export async function parseMarketplaceRef(ref: string): Promise<string> {
+  const name = shortName(ref);
+  if (INVALID_REF.test(name) || NEITHER_BRANCH_NOR_TAG.test(name)) {
     throw new Error(INVALID_REF_MESSAGE);
   }
   if (looksLikeCommitSha(ref)) await assertCommitIsPublished(ref);
@@ -192,7 +195,10 @@ function archiveUrl(gitPath: string): string {
 
 /** Full names, so that a short name only ever means a branch or a tag. */
 const archiveUrls = (ref: string) =>
-  (looksLikeCommitSha(ref) ? [ref] : [`refs/heads/${ref}`, `refs/tags/${ref}`]).map(archiveUrl);
+  (looksLikeCommitSha(ref) || ref.startsWith('refs/')
+    ? [ref]
+    : [`refs/heads/${ref}`, `refs/tags/${ref}`]
+  ).map(archiveUrl);
 
 const downloadArchive = (url: string) =>
   superagent.get(url).timeout(REQUEST_TIMEOUT).responseType('blob');
@@ -552,17 +558,19 @@ function marketplaceAddArgs(agent: PluginAgent, ref: string): string[] {
         'Pass a tag or a branch as --ref instead.',
     );
   }
+  const name = shortName(ref);
   if (agent === 'codex') {
     return [
       'plugin',
       'marketplace',
       'add',
       MARKETPLACE_REPO,
-      ...(ref === 'main' ? [] : ['--ref', ref]),
+      // Codex runs `git checkout`, which would read such a short name as a commit.
+      ...(name === 'main' ? [] : ['--ref', looksLikeCommitSha(name) ? ref : name]),
     ];
   }
   const source =
-    ref === 'main' ? MARKETPLACE_REPO : `https://github.com/${MARKETPLACE_REPO}.git#${ref}`;
+    name === 'main' ? MARKETPLACE_REPO : `https://github.com/${MARKETPLACE_REPO}.git#${name}`;
 
   return ['plugin', 'marketplace', 'add', source, '--scope', 'project'];
 }
