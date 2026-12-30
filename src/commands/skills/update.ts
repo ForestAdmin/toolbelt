@@ -57,13 +57,15 @@ export default class SkillsUpdateCommand extends AbstractCommand {
     // judged by the ref its own content came from, since one run can leave agents on different refs.
     const refs = manifestRefs(manifest);
     const pinned = [...new Set(Object.values(refs))].filter(ref => ref && ref !== flags.ref);
-    const refusals = await Promise.all(
-      pinned.map(ref =>
-        parseMarketplaceRef(ref).then(
-          () => null,
-          error => error.message,
-        ),
-      ),
+    const hints = await Promise.all(
+      pinned.map(ref => {
+        const flag = this.chalk.bold(`--ref ${ref}`);
+
+        return parseMarketplaceRef(ref).then(
+          () => `Pass ${flag} to stay pinned.`,
+          error => `Passing ${flag} fails for now: ${error.message}`,
+        );
+      }),
     );
     pinned.forEach((ref, index) => {
       const labels = Object.keys(refs)
@@ -71,9 +73,7 @@ export default class SkillsUpdateCommand extends AbstractCommand {
         .map(agent => AGENT_LABELS[agent as Agent]);
       this.logger.warn(
         `${labels.join(', ')}: skills were installed from "${ref}"; updating to "${flags.ref}". ` +
-          (refusals[index]
-            ? `It cannot be kept: ${refusals[index]}`
-            : `Pass ${this.chalk.bold(`--ref ${ref}`)} to stay pinned.`),
+          `${hints[index]}`,
       );
     });
 

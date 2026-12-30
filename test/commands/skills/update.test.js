@@ -267,7 +267,7 @@ describe('skills:update', () => {
         ],
         std: [
           {
-            out: 'Cursor: skills were installed from "refs/heads/main"; updating to "main". It cannot be kept: --ref must be a branch name, a tag name or a commit SHA of ForestAdmin/ai-marketplace, such as main.',
+            out: 'Cursor: skills were installed from "refs/heads/main"; updating to "main". Passing --ref refs/heads/main fails for now: --ref must be a branch name, a tag name or a commit SHA of ForestAdmin/ai-marketplace, such as main.',
           },
           { out: 'Forest skills refreshed' },
         ],

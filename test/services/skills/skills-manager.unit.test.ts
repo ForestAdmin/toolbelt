@@ -62,6 +62,21 @@ function mockJson(body: Record<string, unknown>, { fails = false } = {}) {
   httpGet.mockReturnValue({ set: setHeader });
 }
 
+// Answers each GitHub API resource of `answers` with its JSON; any other is a 404.
+function mockGitHub(answers: Record<string, Record<string, unknown>>) {
+  const root = `https://api.github.com/repos/${MARKETPLACE_REPO}/`;
+  httpGet.mockReset();
+  httpGet.mockImplementation(url => ({
+    set: () => ({
+      timeout: () => {
+        const body = answers[url.replace(root, '')];
+
+        return body ? Promise.resolve({ body }) : Promise.reject(notFound());
+      },
+    }),
+  }));
+}
+
 // The temp dir `fetchMarketplace` creates, so a test can check it is gone afterwards.
 function spyOnTempDir(): () => string {
   const spy = jest.spyOn(fs, 'mkdtempSync');
@@ -941,11 +956,23 @@ describe('skills-manager', () => {
 
     it.each(['ahead', 'diverged'])('refuses a commit that is %s from main', async status => {
       expect.assertions(1);
-      mockJson({ status });
+      mockGitHub({ [`compare/main...${sha}`]: { status } });
       await expect(parseMarketplaceRef(sha)).rejects.toThrow(
         `Commit "${sha}" is not on the main branch of ${MARKETPLACE_REPO}. Check the --ref value.`,
       );
     });
+
+    it.each(['heads', 'tags'])(
+      'keeps a name that reads like a commit when it is one of the %s',
+      async kind => {
+        expect.assertions(1);
+        mockGitHub({
+          'compare/main...2024': { status: 'ahead' },
+          [`git/ref/${kind}/2024`]: { ref: `refs/${kind}/2024` },
+        });
+        await expect(parseMarketplaceRef('2024')).resolves.toBe('2024');
+      },
+    );
 
     it('refuses a commit GitHub does not know', async () => {
       expect.assertions(1);
@@ -976,32 +1003,23 @@ describe('skills-manager', () => {
   });
 
   describe('parseMarketplaceRef, with a name that ends like a commit', () => {
-    const lookup = `https://api.github.com/repos/${MARKETPLACE_REPO}/git/ref`;
     const name = 'fix/add-gaffe';
 
-    function mockNames(known: string[]) {
-      httpGet.mockReset();
-      httpGet.mockImplementation(url => ({
-        set: () => ({
-          timeout: () =>
-            known.includes(url) ? Promise.resolve({ body: {} }) : Promise.reject(notFound()),
-        }),
-      }));
-    }
-
     it.each([
-      ['branch', [`${lookup}/heads/${name}`]],
-      ['tag', [`${lookup}/heads/${name}`, `${lookup}/tags/${name}`]],
-    ])('keeps it when it is a %s', async (_, urls) => {
+      ['branch', [`git/ref/heads/${name}`]],
+      ['tag', [`git/ref/heads/${name}`, `git/ref/tags/${name}`]],
+    ])('keeps it when it is a %s', async (_, resources) => {
       expect.assertions(2);
-      mockNames(urls.slice(-1));
+      mockGitHub({ [resources[resources.length - 1]]: { ref: name } });
       await expect(parseMarketplaceRef(name)).resolves.toBe(name);
-      expect(httpGet.mock.calls).toStrictEqual(urls.map(url => [url]));
+      expect(httpGet.mock.calls).toStrictEqual(
+        resources.map(resource => [`https://api.github.com/repos/${MARKETPLACE_REPO}/${resource}`]),
+      );
     });
 
     it.each([name, 'v1-2-gABCDEF0'])('refuses "%s" when it is neither', async ref => {
       expect.assertions(1);
-      mockNames([]);
+      mockGitHub({});
       await expect(parseMarketplaceRef(ref)).rejects.toThrow(
         `--ref must be a branch name, a tag name or a commit SHA of ${MARKETPLACE_REPO}, such as main.`,
       );

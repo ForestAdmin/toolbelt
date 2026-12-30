@@ -173,7 +173,7 @@ const isBranchOrTag = async (name: string) =>
 /** The marketplace is published from `main`, so a pinned commit has to be on it. */
 async function assertCommitIsPublished(sha: string): Promise<void> {
   const status = (await askGitHub(sha, 'compare/main...'))?.status;
-  if (status !== 'identical' && status !== 'behind') {
+  if (status !== 'identical' && status !== 'behind' && !(await isBranchOrTag(sha))) {
     throw new Error(
       `Commit "${sha}" is not on the main branch of ${MARKETPLACE_REPO}. Check the --ref value.`,
     );
