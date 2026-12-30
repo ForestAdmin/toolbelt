@@ -719,24 +719,20 @@ describe('skills-manager', () => {
       );
     });
 
-    it.each([
-      ['claude', 'refs/heads/main', [MARKETPLACE_REPO, '--scope', 'project']],
-      [
-        'claude',
-        'refs/tags/2024',
-        [`https://github.com/${MARKETPLACE_REPO}.git#2024`, '--scope', 'project'],
-      ],
-      ['codex', 'refs/heads/main', [MARKETPLACE_REPO]],
-      ['codex', 'refs/tags/v1', [MARKETPLACE_REPO, '--ref', 'v1']],
-      // git would read the short name as a commit.
-      ['codex', 'refs/tags/2024', [MARKETPLACE_REPO, '--ref', 'refs/tags/2024']],
-    ] as const)('gives %s a name it resolves for "%s"', (agent, ref, args) => {
+    it('leaves a name too short for a commit SHA to Claude Code, which looks for a branch or a tag', () => {
       expect.assertions(1);
       mockCli();
-      installPlugins(agent, ref);
+      installPlugins('claude', '2024');
       expect(spawnSync).toHaveBeenCalledWith(
-        agent,
-        ['plugin', 'marketplace', 'add', ...args],
+        'claude',
+        [
+          'plugin',
+          'marketplace',
+          'add',
+          `https://github.com/${MARKETPLACE_REPO}.git#2024`,
+          '--scope',
+          'project',
+        ],
         expect.anything(),
       );
     });
@@ -867,7 +863,7 @@ describe('skills-manager', () => {
   });
 
   describe('parseMarketplaceRef', () => {
-    const expected = `--ref must be a branch, a tag or a commit SHA of ${MARKETPLACE_REPO}.`;
+    const expected = `--ref must be a branch name, a tag name or a commit SHA of ${MARKETPLACE_REPO}, such as main.`;
     const sha = 'a0a505f3c1d2a0a505f3c1d2a0a505f3c1d2a0a5';
 
     it.each([
@@ -876,9 +872,6 @@ describe('skills-manager', () => {
       'v2.1.0',
       'build+1@next',
       'été',
-      'refs/heads/main',
-      'refs/tags/v2.1.0',
-      'refs/tags/2024',
       'pull-requests',
       'feature/pull/1',
       'v2-gamma',
@@ -919,10 +912,8 @@ describe('skills-manager', () => {
       'pull/1/head',
       'refs/pull/1/head',
       'refs/other/a',
-      'refs/heads/',
-      'refs/heads/refs/heads/a',
-      'v1-2-gabcdef0',
-      'refs/tags/v1-2-gABCD',
+      'refs/heads/main',
+      'refs/tags/v1',
     ])('refuses "%s" without any request', async ref => {
       expect.assertions(2);
       httpGet.mockReset();
@@ -952,7 +943,7 @@ describe('skills-manager', () => {
       expect.assertions(1);
       mockJson({ status });
       await expect(parseMarketplaceRef(sha)).rejects.toThrow(
-        `Commit "${sha}" is not on the main branch of ${MARKETPLACE_REPO}. For a branch or a tag of that name, pass refs/heads/${sha} or refs/tags/${sha}.`,
+        `Commit "${sha}" is not on the main branch of ${MARKETPLACE_REPO}. Check the --ref value.`,
       );
     });
 
@@ -960,7 +951,7 @@ describe('skills-manager', () => {
       expect.assertions(1);
       mockJson({ status: 404 }, { fails: true });
       await expect(parseMarketplaceRef(sha)).rejects.toThrow(
-        `Commit "${sha}" is not on the main branch of ${MARKETPLACE_REPO}. For a branch or a tag of that name, pass refs/heads/${sha} or refs/tags/${sha}.`,
+        `Commit "${sha}" is not on the main branch of ${MARKETPLACE_REPO}. Check the --ref value.`,
       );
     });
 
@@ -979,7 +970,40 @@ describe('skills-manager', () => {
       expect.assertions(1);
       mockJson(error, { fails: true });
       await expect(parseMarketplaceRef(sha)).rejects.toThrow(
-        `Could not check commit "${sha}" on GitHub: ${cause}. Retry later, or pass a branch or a tag as --ref.`,
+        `Could not check --ref "${sha}" on GitHub: ${cause}. Retry later, or pass --ref main.`,
+      );
+    });
+  });
+
+  describe('parseMarketplaceRef, with a name that ends like a commit', () => {
+    const lookup = `https://api.github.com/repos/${MARKETPLACE_REPO}/git/ref`;
+    const name = 'fix/add-gaffe';
+
+    function mockNames(known: string[]) {
+      httpGet.mockReset();
+      httpGet.mockImplementation(url => ({
+        set: () => ({
+          timeout: () =>
+            known.includes(url) ? Promise.resolve({ body: {} }) : Promise.reject(notFound()),
+        }),
+      }));
+    }
+
+    it.each([
+      ['branch', [`${lookup}/heads/${name}`]],
+      ['tag', [`${lookup}/heads/${name}`, `${lookup}/tags/${name}`]],
+    ])('keeps it when it is a %s', async (_, urls) => {
+      expect.assertions(2);
+      mockNames(urls.slice(-1));
+      await expect(parseMarketplaceRef(name)).resolves.toBe(name);
+      expect(httpGet.mock.calls).toStrictEqual(urls.map(url => [url]));
+    });
+
+    it.each([name, 'v1-2-gABCDEF0'])('refuses "%s" when it is neither', async ref => {
+      expect.assertions(1);
+      mockNames([]);
+      await expect(parseMarketplaceRef(ref)).rejects.toThrow(
+        `--ref must be a branch name, a tag name or a commit SHA of ${MARKETPLACE_REPO}, such as main.`,
       );
     });
   });
@@ -1021,8 +1045,6 @@ describe('skills-manager', () => {
       ['a branch with a slash', 'feature/a', ['refs/heads/feature/a']],
       ['a branch with special characters', 'a+b/é', ['refs/heads/a%2Bb/%C3%A9']],
       ['a tag, after looking for a branch', 'v1', ['refs/heads/v1', 'refs/tags/v1']],
-      ['a full branch name', 'refs/heads/main', ['refs/heads/main']],
-      ['a full tag name', 'refs/tags/v1', ['refs/tags/v1']],
       ['a commit', sha, [sha]],
       ['an abbreviated commit', sha.slice(0, 4), [sha.slice(0, 4)]],
     ])('downloads %s', async (_, ref, paths) => {
@@ -1040,7 +1062,7 @@ describe('skills-manager', () => {
       expect.assertions(2);
       mockArchives({});
       await expect(fetchMarketplace('./a')).rejects.toThrow(
-        `--ref must be a branch, a tag or a commit SHA of ${MARKETPLACE_REPO}.`,
+        `--ref must be a branch name, a tag name or a commit SHA of ${MARKETPLACE_REPO}, such as main.`,
       );
       expect(httpGet).not.toHaveBeenCalled();
     });
@@ -1059,16 +1081,13 @@ describe('skills-manager', () => {
       expect(fs.existsSync(tempDir())).toBe(false);
     });
 
-    it.each([
-      ['commit', sha],
-      ['full name', 'refs/heads/nope'],
-    ])('names the --ref of a missing %s after a single request', async (_, ref) => {
+    it('names the --ref of a missing commit after a single request', async () => {
       expect.assertions(2);
       mockArchives({});
-      await expect(fetchMarketplace(ref)).rejects.toThrow(
-        `Forest marketplace ref "${ref}" not found in ${MARKETPLACE_REPO}. Check the --ref value.`,
+      await expect(fetchMarketplace(sha)).rejects.toThrow(
+        `Forest marketplace ref "${sha}" not found in ${MARKETPLACE_REPO}. Check the --ref value.`,
       );
-      expect(httpGet.mock.calls).toStrictEqual([[`${archive}/${ref}`]]);
+      expect(httpGet.mock.calls).toStrictEqual([[`${archive}/${sha}`]]);
     });
 
     it('does not look for a tag when the branch request fails for another reason', async () => {

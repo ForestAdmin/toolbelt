@@ -142,42 +142,51 @@ const looksLikeCommitSha = (ref: string) => /^[0-9a-f]{4,40}$/i.test(ref);
 
 /** What `git check-ref-format --branch` refuses, plus `%`, `#` and a leading `+`. */
 const INVALID_REF = /^@?$|^[-+/.]|[\s\p{Cc}~^:?*[\\%#]|\.\.|\/\/|\/\.|@\{|\.lock(?:\/|$)|[/.]$/u;
-/** Pull requests, and `git describe` names (`v1-2-gabcdef0`), which git reads as a commit. */
-const NEITHER_BRANCH_NOR_TAG = /^pull\/|^refs\/|-g[0-9a-f]{4,}$/i;
-const INVALID_REF_MESSAGE = `--ref must be a branch, a tag or a commit SHA of ${MARKETPLACE_REPO}.`;
+const FULL_NAME_OR_PULL_REQUEST = /^(?:refs|pull)\//i;
+/** git reads a `git describe` name (`v1-2-gabcdef0`) as a commit, unless a branch or a tag has it. */
+const ENDS_LIKE_A_COMMIT = /-g[0-9a-f]{4,}$/i;
+const INVALID_REF_MESSAGE = `--ref must be a branch name, a tag name or a commit SHA of ${MARKETPLACE_REPO}, such as main.`;
 
-/** The marketplace is published from `main`, so a pinned commit has to be on it. */
-async function assertCommitIsPublished(sha: string): Promise<void> {
-  let status: string | undefined;
+const encodePath = (gitPath: string) => gitPath.split('/').map(encodeURIComponent).join('/');
+
+/** The JSON GitHub answers about `ref`, or undefined when it does not exist. */
+async function askGitHub(ref: string, resource: string): Promise<{ status?: string } | undefined> {
   try {
     const { body } = await superagent
-      .get(`https://api.github.com/repos/${MARKETPLACE_REPO}/compare/main...${sha}`)
+      .get(`https://api.github.com/repos/${MARKETPLACE_REPO}/${resource}${encodePath(ref)}`)
       .set('User-Agent', 'forest-cli') // GitHub's API answers 403 without one
       .timeout(REQUEST_TIMEOUT);
-    status = body.status;
+
+    return body;
   } catch (err) {
-    if (err.status !== 404) {
-      const cause = err.response?.body?.message ?? err.message;
-      throw new Error(
-        `Could not check commit "${sha}" on GitHub: ${cause}. ` +
-          'Retry later, or pass a branch or a tag as --ref.',
-      );
-    }
-  }
-  if (status !== 'identical' && status !== 'behind') {
+    if (err.status === 404) return undefined;
+    const cause = err.response?.body?.message ?? err.message;
     throw new Error(
-      `Commit "${sha}" is not on the main branch of ${MARKETPLACE_REPO}. ` +
-        `For a branch or a tag of that name, pass refs/heads/${sha} or refs/tags/${sha}.`,
+      `Could not check --ref "${ref}" on GitHub: ${cause}. Retry later, or pass --ref main.`,
     );
   }
 }
 
-const shortName = (ref: string) => ref.replace(/^refs\/(?:heads|tags)\//, '');
+const isBranchOrTag = async (name: string) =>
+  Boolean((await askGitHub(name, 'git/ref/heads/')) ?? (await askGitHub(name, 'git/ref/tags/')));
+
+/** The marketplace is published from `main`, so a pinned commit has to be on it. */
+async function assertCommitIsPublished(sha: string): Promise<void> {
+  const status = (await askGitHub(sha, 'compare/main...'))?.status;
+  if (status !== 'identical' && status !== 'behind') {
+    throw new Error(
+      `Commit "${sha}" is not on the main branch of ${MARKETPLACE_REPO}. Check the --ref value.`,
+    );
+  }
+}
 
 /** `parse` of the `--ref` flag: returns the ref unchanged, or throws. */
 export async function parseMarketplaceRef(ref: string): Promise<string> {
-  const name = shortName(ref);
-  if (INVALID_REF.test(name) || NEITHER_BRANCH_NOR_TAG.test(name)) {
+  if (
+    INVALID_REF.test(ref) ||
+    FULL_NAME_OR_PULL_REQUEST.test(ref) ||
+    (ENDS_LIKE_A_COMMIT.test(ref) && !(await isBranchOrTag(ref)))
+  ) {
     throw new Error(INVALID_REF_MESSAGE);
   }
   if (looksLikeCommitSha(ref)) await assertCommitIsPublished(ref);
@@ -186,8 +195,7 @@ export async function parseMarketplaceRef(ref: string): Promise<string> {
 }
 
 function archiveUrl(gitPath: string): string {
-  const encodedPath = gitPath.split('/').map(encodeURIComponent).join('/');
-  const url = `https://codeload.github.com/${MARKETPLACE_REPO}/tar.gz/${encodedPath}`;
+  const url = `https://codeload.github.com/${MARKETPLACE_REPO}/tar.gz/${encodePath(gitPath)}`;
   if (new URL(url).href !== url) throw new Error(INVALID_REF_MESSAGE);
 
   return url;
@@ -195,10 +203,7 @@ function archiveUrl(gitPath: string): string {
 
 /** Full names, so that a short name only ever means a branch or a tag. */
 const archiveUrls = (ref: string) =>
-  (looksLikeCommitSha(ref) || ref.startsWith('refs/')
-    ? [ref]
-    : [`refs/heads/${ref}`, `refs/tags/${ref}`]
-  ).map(archiveUrl);
+  (looksLikeCommitSha(ref) ? [ref] : [`refs/heads/${ref}`, `refs/tags/${ref}`]).map(archiveUrl);
 
 const downloadArchive = (url: string) =>
   superagent.get(url).timeout(REQUEST_TIMEOUT).responseType('blob');
@@ -552,25 +557,23 @@ export function hasPluginCli(agent: PluginAgent): boolean {
  * it appended to a full git URL (`....git#ref`) since the `owner/repo` shorthand has no ref form.
  */
 function marketplaceAddArgs(agent: PluginAgent, ref: string): string[] {
-  if (agent === 'claude' && looksLikeCommitSha(ref)) {
+  if (agent === 'claude' && ref.length >= 7 && looksLikeCommitSha(ref)) {
     throw new Error(
       `Claude Code clones the marketplace by branch or tag, so it cannot pin commit "${ref}". ` +
         'Pass a tag or a branch as --ref instead.',
     );
   }
-  const name = shortName(ref);
   if (agent === 'codex') {
     return [
       'plugin',
       'marketplace',
       'add',
       MARKETPLACE_REPO,
-      // Codex runs `git checkout`, which would read such a short name as a commit.
-      ...(name === 'main' ? [] : ['--ref', looksLikeCommitSha(name) ? ref : name]),
+      ...(ref === 'main' ? [] : ['--ref', ref]),
     ];
   }
   const source =
-    name === 'main' ? MARKETPLACE_REPO : `https://github.com/${MARKETPLACE_REPO}.git#${name}`;
+    ref === 'main' ? MARKETPLACE_REPO : `https://github.com/${MARKETPLACE_REPO}.git#${ref}`;
 
   return ['plugin', 'marketplace', 'add', source, '--scope', 'project'];
 }

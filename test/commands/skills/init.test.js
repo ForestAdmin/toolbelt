@@ -587,7 +587,7 @@ describe('skills:init', () => {
         commandClass: SkillsInitCommand,
         commandArgs: ['--agent', 'claude', '--agent', 'cursor', '--ref', 'a..b'],
         exitMessage:
-          'Parsing --ref \n\t--ref must be a branch, a tag or a commit SHA of ForestAdmin/ai-marketplace.\nSee more help with --help',
+          'Parsing --ref \n\t--ref must be a branch name, a tag name or a commit SHA of ForestAdmin/ai-marketplace, such as main.\nSee more help with --help',
       });
 
       expect(installPlugins).not.toHaveBeenCalled();

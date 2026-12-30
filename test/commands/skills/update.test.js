@@ -253,6 +253,27 @@ describe('skills:update', () => {
       }
     });
 
+    it('says why the previous version cannot be kept when --ref refuses it', async () => {
+      expect.hasAssertions();
+      mockPipeline();
+
+      await testCli({
+        commandClass: SkillsUpdateCommand,
+        files: [
+          {
+            name: '.forest/skills-manifest.json',
+            content: previousManifest('refs/heads/main', [skill('layout', 'SKILL.md')]),
+          },
+        ],
+        std: [
+          {
+            out: 'Cursor: skills were installed from "refs/heads/main"; updating to "main". It cannot be kept: --ref must be a branch name, a tag name or a commit SHA of ForestAdmin/ai-marketplace, such as main.',
+          },
+          { out: 'Forest skills refreshed' },
+        ],
+      });
+    });
+
     it('warns only for the agent whose own content came from another ref', async () => {
       expect.hasAssertions();
       mockPipeline();
@@ -364,7 +385,7 @@ describe('skills:update', () => {
           },
         ],
         exitMessage:
-          'Parsing --ref \n\t--ref must be a branch, a tag or a commit SHA of ForestAdmin/ai-marketplace.\nSee more help with --help',
+          'Parsing --ref \n\t--ref must be a branch name, a tag name or a commit SHA of ForestAdmin/ai-marketplace, such as main.\nSee more help with --help',
       });
 
       expect(upgradePlugins).not.toHaveBeenCalled();
