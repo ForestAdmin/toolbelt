@@ -137,13 +137,13 @@ export type Manifest = {
 
 const REQUEST_TIMEOUT = { response: 15000, deadline: 30000 }; // don't hang on a stalled connection
 
-const looksLikeCommitSha = (ref: string) => /^[0-9a-f]{7,40}$/i.test(ref);
+// git resolves a commit from its first 4 characters.
+const looksLikeCommitSha = (ref: string) => /^[0-9a-f]{4,40}$/i.test(ref);
 
-/** What `git check-ref-format --branch` refuses, plus `%` and `#`, which git allows. */
-const INVALID_REF =
-  /^@?$|^[-/.]|[\s\p{Cc}~^:?*[\\%#]|\.\.|\/\/|\/\.|@\{|\.lock(?:\/|$)|[/.]$/u;
+/** What `git check-ref-format --branch` refuses, plus `%`, `#` and a leading `+`. */
+const INVALID_REF = /^@?$|^[-+/.]|[\s\p{Cc}~^:?*[\\%#]|\.\.|\/\/|\/\.|@\{|\.lock(?:\/|$)|[/.]$/u;
 /** Pull requests, and `git describe` names (`v1-2-gabcdef0`), which git reads as a commit. */
-const NEITHER_BRANCH_NOR_TAG = /^pull\/|^refs\/(?!heads\/|tags\/)|-g[0-9a-f]{4,}$/i;
+const NEITHER_BRANCH_NOR_TAG = /^pull\/|^refs\/|-g[0-9a-f]{4,}$/i;
 const INVALID_REF_MESSAGE = `--ref must be a branch, a tag or a commit SHA of ${MARKETPLACE_REPO}.`;
 
 /** The marketplace is published from `main`, so a pinned commit has to be on it. */
@@ -158,8 +158,9 @@ async function assertCommitIsPublished(sha: string): Promise<void> {
   } catch (err) {
     if (err.status !== 404) {
       throw new Error(
-        `Could not check commit "${sha}" on GitHub: ${err.message}. ` +
-          'Retry later, or pass a branch or a tag as --ref.',
+        `Could not check commit "${sha}" on GitHub: ${
+          err.response?.body?.message ?? err.message
+        }. ` + 'Retry later, or pass a branch or a tag as --ref.',
       );
     }
   }
@@ -170,8 +171,9 @@ async function assertCommitIsPublished(sha: string): Promise<void> {
   }
 }
 
-/** `parse` of the `--ref` flag: returns the ref unchanged, or throws. */
-export async function parseMarketplaceRef(ref: string): Promise<string> {
+/** `parse` of the `--ref` flag. Returns the short name, the only one the plugin CLIs resolve. */
+export async function parseMarketplaceRef(value: string): Promise<string> {
+  const ref = value.replace(/^refs\/(?:heads|tags)\//, '');
   if (INVALID_REF.test(ref) || NEITHER_BRANCH_NOR_TAG.test(ref)) {
     throw new Error(INVALID_REF_MESSAGE);
   }
@@ -181,19 +183,16 @@ export async function parseMarketplaceRef(ref: string): Promise<string> {
 }
 
 function archiveUrl(gitPath: string): string {
-  const root = `https://codeload.github.com/${MARKETPLACE_REPO}/tar.gz/`;
-  const { href } = new URL(root + gitPath.split('/').map(encodeURIComponent).join('/'));
-  if (!href.startsWith(root)) throw new Error(INVALID_REF_MESSAGE);
+  const encodedPath = gitPath.split('/').map(encodeURIComponent).join('/');
+  const url = `https://codeload.github.com/${MARKETPLACE_REPO}/tar.gz/${encodedPath}`;
+  if (new URL(url).href !== url) throw new Error(INVALID_REF_MESSAGE);
 
-  return href;
+  return url;
 }
 
 /** Full names, so that a short name only ever means a branch or a tag. */
 const archiveUrls = (ref: string) =>
-  (looksLikeCommitSha(ref) || ref.startsWith('refs/')
-    ? [ref]
-    : [`refs/heads/${ref}`, `refs/tags/${ref}`]
-  ).map(archiveUrl);
+  (looksLikeCommitSha(ref) ? [ref] : [`refs/heads/${ref}`, `refs/tags/${ref}`]).map(archiveUrl);
 
 const downloadArchive = (url: string) =>
   superagent.get(url).timeout(REQUEST_TIMEOUT).responseType('blob');

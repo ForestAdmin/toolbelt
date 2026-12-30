@@ -48,14 +48,17 @@ function mockHttp(outcome: { body?: Buffer } | Record<string, unknown>, { fails 
 }
 
 const setHeader = jest.fn();
+const setTimeouts = jest.fn();
+const timeouts = { response: 15000, deadline: 30000 };
+const notFound = () => Object.assign(new Error('Not Found'), { status: 404 });
 
 // superagent's `get().set().timeout()` resolving to a JSON `body`, or rejecting with an error.
 function mockJson(body: Record<string, unknown>, { fails = false } = {}) {
   httpGet.mockReset();
   setHeader.mockReset();
-  setHeader.mockReturnValue({
-    timeout: () => (fails ? Promise.reject(body) : Promise.resolve({ body })),
-  });
+  setTimeouts.mockReset();
+  setTimeouts.mockImplementation(() => (fails ? Promise.reject(body) : Promise.resolve({ body })));
+  setHeader.mockReturnValue({ timeout: setTimeouts });
   httpGet.mockReturnValue({ set: setHeader });
 }
 
@@ -851,8 +854,10 @@ describe('skills-manager', () => {
       'v2.1.0',
       'build+1@next',
       'été',
-      'refs/heads/main',
-      'refs/tags/v2.1.0',
+      'pull-requests',
+      'feature/pull/1',
+      'v2-gamma',
+      'abc',
     ])('keeps the branch or tag name "%s" without any request', async ref => {
       expect.assertions(2);
       httpGet.mockReset();
@@ -861,13 +866,19 @@ describe('skills-manager', () => {
     });
 
     it.each([
+      ['refs/heads/main', 'main'],
+      ['refs/heads/feature/a', 'feature/a'],
+      ['refs/tags/v2.1.0', 'v2.1.0'],
+    ])('shortens the full name "%s" to "%s"', async (ref, name) => {
+      expect.assertions(1);
+      await expect(parseMarketplaceRef(ref)).resolves.toBe(name);
+    });
+
+    it.each([
       '',
       '@',
-      '..',
-      'a/../b',
       'a..b',
-      '%2e%2e/b',
-      'a%2Fb',
+      'a%b',
       'a?b',
       'a#b',
       'a b',
@@ -880,6 +891,7 @@ describe('skills-manager', () => {
       'a[b',
       'a@{1}',
       '-a',
+      '+a',
       '/a',
       'a/',
       'a//b',
@@ -891,6 +903,8 @@ describe('skills-manager', () => {
       'pull/1/head',
       'refs/pull/1/head',
       'refs/other/a',
+      'refs/heads/',
+      'refs/heads/refs/heads/a',
       'v1-2-gabcdef0',
       'refs/tags/v1-2-gABCD',
     ])('refuses "%s" without any request', async ref => {
@@ -904,8 +918,10 @@ describe('skills-manager', () => {
       ['identical', sha],
       ['behind', sha],
       ['behind', sha.slice(0, 7)],
+      ['behind', sha.slice(0, 4)],
+      ['behind', sha.toUpperCase()],
     ])('keeps a commit that is %s to main (%s)', async (status, ref) => {
-      expect.assertions(3);
+      expect.assertions(4);
       mockJson({ status });
       await expect(parseMarketplaceRef(ref)).resolves.toBe(ref);
       expect(httpGet).toHaveBeenCalledWith(
@@ -913,6 +929,7 @@ describe('skills-manager', () => {
       );
       // GitHub's API answers 403 to a request that has none.
       expect(setHeader).toHaveBeenCalledWith('User-Agent', 'forest-cli');
+      expect(setTimeouts).toHaveBeenCalledWith(timeouts);
     });
 
     it.each(['ahead', 'diverged'])('refuses a commit that is %s from main', async status => {
@@ -931,11 +948,22 @@ describe('skills-manager', () => {
       );
     });
 
-    it('refuses a commit it could not look up, with the cause', async () => {
+    it.each([
+      [
+        "GitHub's explanation",
+        {
+          status: 403,
+          message: 'Forbidden',
+          response: { body: { message: 'API rate limit exceeded' } },
+        },
+        'API rate limit exceeded',
+      ],
+      ['the network error', { message: 'socket hang up' }, 'socket hang up'],
+    ])('refuses a commit it could not look up, with %s', async (_, error, cause) => {
       expect.assertions(1);
-      mockJson({ status: 403, message: 'rate limit exceeded' }, { fails: true });
+      mockJson(error, { fails: true });
       await expect(parseMarketplaceRef(sha)).rejects.toThrow(
-        `Could not check commit "${sha}" on GitHub: rate limit exceeded. Retry later, or pass a branch or a tag as --ref.`,
+        `Could not check commit "${sha}" on GitHub: ${cause}. Retry later, or pass a branch or a tag as --ref.`,
       );
     });
   });
@@ -946,12 +974,15 @@ describe('skills-manager', () => {
     // `answers` maps each archive URL to its outcome; any other URL is a 404.
     function mockArchives(answers: Record<string, unknown>) {
       httpGet.mockReset();
-      httpGet.mockImplementation(url => ({
-        timeout: () => ({
+      setTimeouts.mockReset();
+      httpGet.mockImplementation(url => {
+        setTimeouts.mockReturnValue({
           responseType: () =>
-            url in answers ? Promise.resolve(answers[url]) : Promise.reject({ status: 404 }),
-        }),
-      }));
+            url in answers ? Promise.resolve(answers[url]) : Promise.reject(notFound()),
+        });
+
+        return { timeout: setTimeouts };
+      });
     }
 
     function marketplaceArchive(): Buffer {
@@ -974,23 +1005,23 @@ describe('skills-manager', () => {
       ['a branch with a slash', 'feature/a', ['refs/heads/feature/a']],
       ['a branch with special characters', 'a+b/é', ['refs/heads/a%2Bb/%C3%A9']],
       ['a tag, after looking for a branch', 'v1', ['refs/heads/v1', 'refs/tags/v1']],
-      ['a full branch name', 'refs/heads/main', ['refs/heads/main']],
-      ['a full tag name', 'refs/tags/v1', ['refs/tags/v1']],
       ['a commit', sha, [sha]],
+      ['an abbreviated commit', sha.slice(0, 4), [sha.slice(0, 4)]],
     ])('downloads %s', async (_, ref, paths) => {
-      expect.assertions(2);
+      expect.assertions(3);
       const urls = paths.map(name => `${archive}/${name}`);
       mockArchives({ [urls[urls.length - 1]]: { body: marketplaceArchive() } });
       const { root, cleanup } = await fetchMarketplace(ref);
       cleanup();
       expect(path.basename(root)).toBe('ai-marketplace-x');
       expect(httpGet.mock.calls).toStrictEqual(urls.map(url => [url]));
+      expect(setTimeouts.mock.calls).toStrictEqual(urls.map(() => [timeouts]));
     });
 
-    it('requests nothing outside the archives of the marketplace', async () => {
+    it('requests nothing when the name does not survive as a URL path', async () => {
       expect.assertions(2);
       mockArchives({});
-      await expect(fetchMarketplace('../../../other')).rejects.toThrow(
+      await expect(fetchMarketplace('./a')).rejects.toThrow(
         `--ref must be a branch, a tag or a commit SHA of ${MARKETPLACE_REPO}.`,
       );
       expect(httpGet).not.toHaveBeenCalled();
@@ -1008,6 +1039,24 @@ describe('skills-manager', () => {
         [`${archive}/refs/tags/nope`],
       ]);
       expect(fs.existsSync(tempDir())).toBe(false);
+    });
+
+    it('names the --ref of a missing commit after a single request', async () => {
+      expect.assertions(2);
+      mockArchives({});
+      await expect(fetchMarketplace(sha)).rejects.toThrow(
+        `Forest marketplace ref "${sha}" not found in ${MARKETPLACE_REPO}. Check the --ref value.`,
+      );
+      expect(httpGet.mock.calls).toStrictEqual([[`${archive}/${sha}`]]);
+    });
+
+    it('does not look for a tag when the branch request fails for another reason', async () => {
+      expect.assertions(2);
+      mockHttp({ status: 500, message: 'Internal Server Error' }, { fails: true });
+      await expect(fetchMarketplace('v1')).rejects.toThrow(
+        `Could not fetch the Forest marketplace (${MARKETPLACE_REPO}): Internal Server Error`,
+      );
+      expect(httpGet).toHaveBeenCalledTimes(1);
     });
 
     it('says the connection timed out when the fetch times out', async () => {
