@@ -1,6 +1,7 @@
 const Context = require('@forestadmin/context');
 
 const ProjectManager = require('./project-manager');
+const { toVisibleLine } = require('../utils/visible-text');
 
 module.exports = async function withCurrentProject(config) {
   const { assertPresent, inquirer, spinner } = Context.inject();
@@ -35,7 +36,10 @@ module.exports = async function withCurrentProject(config) {
         name: 'project',
         message: 'Select your project',
         type: 'list',
-        choices: projects.map(project => ({ name: project.name, value: project.id })),
+        choices: projects.map(project => ({
+          name: toVisibleLine(project.name || ''),
+          value: project.id,
+        })),
       },
     ]);
     if (existingSpinner) spinner.continue();

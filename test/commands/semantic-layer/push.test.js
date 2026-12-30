@@ -1216,4 +1216,204 @@ describe('semantic-layer:push', () => {
       });
     });
   });
+
+  describe('when names and descriptions hold control characters or several lines', () => {
+    const styledStatus = 'Shipping\u001b[1m state\r\nSecond line 🚚 é';
+    const styledFile = { ...ordersFile, fields: { id: '', status: styledStatus } };
+    const styledLayer = {
+      ...ordersLayer,
+      fields: { id: neverDescribed, status: described('Order\r state\nBefore', 11) },
+    };
+    const styledWrite = { ...statusWrite, text: styledStatus };
+
+    it('shows them as text in the preview, under their element, and sends them unchanged', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, styledFile);
+
+        return runPush(directory, {
+          args: ['--yes'],
+          api: [
+            ...statusApi(styledLayer),
+            batchApi(
+              [styledWrite],
+              [200, { batchId: 'batch-1', descriptions: [savedAs(styledWrite, 21)] }],
+            ),
+          ],
+          std: [
+            {
+              out: [
+                '  orders › field status',
+                '    - Order\\r state',
+                '      Before',
+                '    + Shipping\\u001b[1m state\\r',
+                '      Second line 🚚 é',
+              ].join('\n'),
+            },
+            { not: '\r' },
+          ],
+        });
+      }));
+
+    it.each([
+      ['a tab and a backslash before a t', 'a\tb', 'a\\tb', 'a\\tb', 'a\\\\tb'],
+      [
+        'a digit with and without a selector',
+        'status1',
+        'status1\ufe0f',
+        'status1',
+        'status1\\ufe0f',
+      ],
+    ])('shows %s differently in the preview', (_, before, after, shownBefore, shownAfter) =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { ...ordersFile, fields: { id: '', status: after } });
+
+        return runPush(directory, {
+          args: ['--dry-run'],
+          api: statusApi({
+            ...ordersLayer,
+            fields: { id: neverDescribed, status: described(before, 11) },
+          }),
+          std: [{ out: `  orders › field status\n    - ${shownBefore}\n    + ${shownAfter}\n` }],
+        });
+      }),
+    );
+
+    it('shows an element name as text in the preview', () =>
+      inTemporaryDirectory(directory => {
+        const name = 'Release\r\ntransfer';
+        writeFiles(directory, { ...ordersFile, actions: { [name]: 'Sends it' } });
+
+        return runPush(directory, {
+          args: ['--dry-run'],
+          api: statusApi({ ...ordersLayer, actions: { [name]: neverDescribed } }),
+          std: [{ out: '  orders › action Release\\r\\ntransfer\n    + Sends it' }],
+        });
+      }));
+
+    it('leaves them unchanged with --json', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, styledFile);
+
+        return runPush(directory, {
+          args: ['--dry-run', '--json'],
+          api: statusApi(styledLayer),
+          std: [
+            {
+              out: {
+                dryRun: true,
+                problems: [],
+                batchIds: [],
+                changes: [
+                  {
+                    collection: 'orders',
+                    type: 'field',
+                    name: 'status',
+                    before: 'Order\r state\nBefore',
+                    after: styledStatus,
+                  },
+                ],
+                conflicts: [],
+                pushed: [],
+                skipped: [],
+              },
+            },
+          ],
+        });
+      }));
+
+    it('shows the elements and reasons of a refused batch as text', () =>
+      inTemporaryDirectory(directory => {
+        const name = 'Release\ntransfer';
+        const element = { type: 'action', collectionName: 'orders', elementName: name };
+        writeFiles(directory, { ...ordersFile, actions: { [name]: 'Sends it' } });
+
+        return runPush(directory, {
+          args: ['--yes'],
+          api: [
+            ...statusApi({ ...ordersLayer, actions: { [name]: neverDescribed } }),
+            batchApi(
+              [{ element, baseVersionId: null, text: 'Sends it' }],
+              [
+                422,
+                {
+                  errors: [
+                    {
+                      detail: 'Refused\rwrites',
+                      meta: { invalid: [{ element, reason: 'locked\rnow' }] },
+                    },
+                  ],
+                },
+              ],
+            ),
+          ],
+          std: [
+            { err: '× orders › action Release\\ntransfer: locked\\rnow' },
+            { err: '× Refused\\rwrites (HTTP 422)' },
+            { not: '\r' },
+          ],
+          exitCode: 1,
+        });
+      }));
+
+    it('shows the author of a change refused during the push as text', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { ...ordersFile, fields: { id: '', status: 'Shipping state' } });
+
+        return runPush(directory, {
+          args: ['--yes'],
+          api: [
+            ...statusApi(),
+            batchApi(
+              [statusWrite],
+              [
+                409,
+                {
+                  errors: [
+                    {
+                      meta: {
+                        conflicts: [
+                          {
+                            element: statusElement,
+                            author: { firstName: 'Bob\r', lastName: 'Other' },
+                            updatedAt: '2026-12-01T09:30:00.000Z',
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              ],
+            ),
+          ],
+          std: [{ err: '× orders › field status, by Bob\\r Other on 2026-12-01 09:30 UTC' }],
+          exitCode: 1,
+        });
+      }));
+
+    it('shows the author of a skipped change as text', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { ...ordersFile, fields: { id: '', status: 'Shipping state' } });
+
+        return runPush(directory, {
+          args: ['--yes'],
+          additionnalStep: inTerminal,
+          api: statusApi({
+            ...ordersLayer,
+            fields: {
+              id: neverDescribed,
+              status: described('Delivery state', 12, { ...bob, firstName: 'Bob\r' }),
+            },
+          }),
+          std: [
+            {
+              out: [
+                'Skipped, changed in Forest since your pull:',
+                '  orders › field status, by Bob\\r Other on 2026-11-30 10:00 UTC',
+              ].join('\n'),
+            },
+            { not: '\r' },
+          ],
+        });
+      }));
+  });
 });

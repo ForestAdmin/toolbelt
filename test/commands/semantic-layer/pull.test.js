@@ -1321,4 +1321,118 @@ describe('semantic-layer:pull', () => {
       });
     });
   });
+
+  describe('when the requested collection name holds a control character', () => {
+    it.each([
+      ['unknown to the coverage', 'or\tders', 'orders', 'Unknown collection "or\\tders"'],
+      [
+        'not a possible file name',
+        'or/\tders',
+        'or/\tders',
+        'Collection "or/\\tders" cannot be pulled',
+      ],
+    ])('shows a name %s as text and exits 1', (_, requested, listed, message) =>
+      inTemporaryDirectory(directory =>
+        runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--collection', requested],
+          api: [
+            () => getEnvironmentListValid(),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .reply(200, { roles: null, collections: [{ name: listed }] }),
+          ],
+          std: [{ err: `× ${message}` }],
+          exitCode: 1,
+        }),
+      ),
+    );
+  });
+
+  describe('when the server sends names that hold control characters', () => {
+    const pullOf = (directory, name, options = {}) =>
+      runPull(directory, {
+        api: [
+          () => getEnvironmentListValid(),
+          () =>
+            serverApi()
+              .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+              .reply(200, { roles: null, collections: [{ name, status: 'described' }] }),
+        ],
+        ...options,
+      });
+
+    it('shows the names it cannot pull as text', () =>
+      inTemporaryDirectory(directory =>
+        pullOf(directory, '../out\rside', {
+          std: [
+            { out: 'Not pulled, as their names cannot be file names: ../out\\rside.' },
+            { not: '\r' },
+          ],
+        }),
+      ));
+
+    it('shows the names already described as text', () =>
+      inTemporaryDirectory(directory =>
+        pullOf(directory, 'or\rders', {
+          commandArgs: ['-p', '2', '--dir', directory, '--todo', '--collection', 'or\rders'],
+          std: [{ out: 'Not pulled, as fully described: or\\rders.' }, { not: '\r' }],
+        }),
+      ));
+
+    it('shows the suggested name as text and exits 1', () =>
+      inTemporaryDirectory(directory =>
+        pullOf(directory, 'or\rders', {
+          commandArgs: ['-p', '2', '--dir', directory, '--collection', 'orders'],
+          std: [{ err: 'Did you mean "or\\rders"?' }],
+          exitCode: 1,
+        }),
+      ));
+
+    it('shows the path of a symbolic link as text and exits 1', () =>
+      inTemporaryDirectory(directory => {
+        fs.symlinkSync(path.join(directory, 'target'), path.join(directory, 'or\rders.json'));
+
+        return runPull(directory, {
+          api: [
+            () => getEnvironmentListValid(),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .reply(200, { roles: null, collections: [{ name: 'or\rders' }] }),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/collections/or%0Dders`)
+                .reply(200, customersLayer),
+          ],
+          std: [{ err: 'or\\rders.json.' }],
+          exitCode: 1,
+        });
+      }));
+
+    it('shows the environment name as text', () =>
+      inTemporaryDirectory(directory =>
+        runPull(directory, {
+          api: [
+            () =>
+              serverApi()
+                .get('/api/projects/2/environments')
+                .reply(200, {
+                  data: [
+                    {
+                      id: '4',
+                      type: 'environments',
+                      attributes: { name: 'Li\rve', type: 'production' },
+                    },
+                  ],
+                }),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .reply(200, { roles: null, collections: [] }),
+          ],
+          std: [{ out: '0 collections pulled from Li\\rve into' }, { not: '\r' }],
+        }),
+      ));
+  });
 });

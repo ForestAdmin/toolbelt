@@ -208,4 +208,110 @@ describe('semantic-layer:get', () => {
         exitCode: 1,
       }));
   });
+
+  describe('when names and descriptions hold control characters or several lines', () => {
+    const styledLayer = {
+      collection: described('Customer\u001b[1m orders\nSecond line'),
+      fields: { 'sta\rtus': described('Order state') },
+      actions: {},
+      workflows: [{ id: WORKFLOW_ID, name: 'KYC\nreview', description: neverDescribed }],
+    };
+    const styledApi = () => [
+      () => getEnvironmentListValid(),
+      () => serverApi().get(`${COLLECTIONS_PATH}/orders`).reply(200, styledLayer),
+    ];
+
+    it('shows them as text, and indents the lines after the first', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerGetCommand,
+        commandArgs: ['-p', '2', '-c', 'orders'],
+        api: styledApi(),
+        std: [
+          { out: '  orders: Customer\\u001b[1m orders\n    Second line\n' },
+          { out: '  sta\\rtus: Order state' },
+          { out: `  ${WORKFLOW_ID} (KYC\\nreview): (no description)` },
+        ],
+      }));
+
+    it('shows the collection name as text in the title', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerGetCommand,
+        commandArgs: ['-p', '2', '-c', 'or\tders'],
+        api: [
+          () => getEnvironmentListValid(),
+          () => serverApi().get(`${COLLECTIONS_PATH}/or%09ders`).reply(200, styledLayer),
+        ],
+        std: [{ out: 'Semantic layer of or\\tders in ' }],
+      }));
+
+    it('shows the name of a missing collection as text and exits 1', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerGetCommand,
+        commandArgs: ['-p', '2', '-c', 'or\tders'],
+        api: [
+          () => getEnvironmentListValid(),
+          () =>
+            serverApi()
+              .get(`${COLLECTIONS_PATH}/or%09ders`)
+              .reply(404, { errors: [{ status: 404, detail: 'Collection not found' }] }),
+        ],
+        std: [{ err: '× Collection "or\\tders" not found in the production environment' }],
+        exitCode: 1,
+      }));
+
+    it('shows the project names of the list to choose from as text, and keeps one with no name', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerGetCommand,
+        commandArgs: ['-c', 'orders'],
+        api: [
+          () =>
+            serverApi()
+              .get('/api/projects')
+              .reply(200, {
+                data: [
+                  { type: 'projects', id: '1', attributes: { name: 'First\rproject' } },
+                  { type: 'projects', id: '2', attributes: { name: 'Projet été' } },
+                  { type: 'projects', id: '3', attributes: { name: null } },
+                ],
+              }),
+          ...styledApi(),
+        ],
+        prompts: [
+          {
+            in: [
+              {
+                name: 'project',
+                message: 'Select your project',
+                type: 'list',
+                choices: [
+                  { name: 'First\\rproject', value: '1' },
+                  { name: 'Projet été', value: '2' },
+                  { name: '', value: '3' },
+                ],
+              },
+            ],
+            out: { project: '2' },
+          },
+        ],
+        std: [{ out: 'Semantic layer of orders in name2' }],
+      }));
+
+    it('leaves them unchanged with --json', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerGetCommand,
+        commandArgs: ['-p', '2', '-c', 'orders', '--json'],
+        api: styledApi(),
+        std: [{ out: styledLayer }],
+      }));
+  });
 });

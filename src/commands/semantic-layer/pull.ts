@@ -23,6 +23,7 @@ import {
   writePull,
 } from '../../services/semantic-layer-files';
 import mapInBatches from '../../utils/map-in-batches';
+import { toVisibleLine } from '../../utils/visible-text';
 
 function namesKeptFrom(
   previousState: PullState | null,
@@ -102,8 +103,8 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     const linkedFiles = findLinkedFiles(flags.dir, pulledNames);
     if (linkedFiles.length) {
       this.logger.error(
-        `The pull writes regular files only. Replace these symbolic links: ${linkedFiles.join(
-          ', ',
+        `The pull writes regular files only. Replace these symbolic links: ${toVisibleLine(
+          linkedFiles.join(', '),
         )}.`,
       );
       this.exit(1);
@@ -157,11 +158,15 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
     );
     if (skippedNames.length) {
       this.logger.warn(
-        `Not pulled, as their names cannot be file names: ${skippedNames.join(', ')}.`,
+        `Not pulled, as their names cannot be file names: ${toVisibleLine(
+          skippedNames.join(', '),
+        )}.`,
       );
     }
     if (describedNames.length) {
-      this.logger.info(`Not pulled, as fully described: ${describedNames.join(', ')}.`);
+      this.logger.info(
+        `Not pulled, as fully described: ${toVisibleLine(describedNames.join(', '))}.`,
+      );
     }
   }
 
@@ -275,8 +280,8 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
       if (!coverageNames.includes(name)) {
         const suggestion = closestName(name, coverageNames);
         this.logger.error(
-          `Unknown collection "${name}", or your role cannot reach it.${
-            suggestion ? ` Did you mean "${suggestion}"?` : ''
+          `Unknown collection "${toVisibleLine(name)}", or your role cannot reach it.${
+            suggestion ? ` Did you mean "${toVisibleLine(suggestion)}"?` : ''
           }`,
         );
         this.exit(1);
@@ -284,7 +289,9 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
 
       if (!isPlainFileName(name)) {
         this.logger.error(
-          `Collection "${name}" cannot be pulled, as its name cannot be a file name.`,
+          `Collection "${toVisibleLine(
+            name,
+          )}" cannot be pulled, as its name cannot be a file name.`,
         );
         this.exit(1);
       }

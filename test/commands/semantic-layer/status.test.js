@@ -213,7 +213,7 @@ const orderedLikeThePage = [
   customersCoverage,
 ];
 
-const statusApi = ({ orders = ordersLayer, customers = customersLayer } = {}) => [
+const statusApi = ({ orders = ordersLayer, customers = customersLayer, coverage } = {}) => [
   () => getEnvironmentListValid(),
   () =>
     serverApi()
@@ -221,7 +221,7 @@ const statusApi = ({ orders = ordersLayer, customers = customersLayer } = {}) =>
       .matchHeader('forest-project-id', '2')
       .reply(200, orders),
   () => serverApi().get(`${COLLECTIONS_PATH}/customers`).reply(200, customers),
-  () => coverageApi(),
+  () => coverageApi(coverage),
 ];
 
 const ordersOnlyApi = () => [
@@ -1176,6 +1176,42 @@ describe('semantic-layer:status', () => {
             },
             { not: '    collection customers' },
           ],
+        });
+      }));
+  });
+
+  describe('when names hold control characters', () => {
+    it('shows them as text in every section and exits 1', () =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, {
+          orders: {
+            ...ordersFile,
+            actions: { 'Relase\rtransfer': 'Sends it', 'Release\rtransfer': 'Sends it' },
+          },
+        });
+
+        return runStatus(directory, {
+          api: statusApi({
+            orders: {
+              ...ordersLayer,
+              actions: { 'Release\rtransfer': neverDescribed },
+              fields: {
+                ...ordersLayer.fields,
+                status: described('Shipping state', 12, { ...bob, lastName: 'Other\n' }),
+              },
+            },
+            coverage: [{ ...ordersCoverage, actions: [{ name: 'Cancel\rorder', status: 'todo' }] }],
+          }),
+          std: [
+            {
+              out: '  orders › action Relase\\rtransfer: unknown action. Did you mean "Release\\rtransfer"?',
+            },
+            { out: '  orders › field status, by Bob Other\\n on ' },
+            { out: 'Local changes\n  orders › action Release\\rtransfer' },
+            { out: '    action Cancel\\rorder' },
+            { not: '\r' },
+          ],
+          exitCode: 1,
         });
       }));
   });

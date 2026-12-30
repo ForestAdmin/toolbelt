@@ -6,9 +6,10 @@ import type {
 import { Flags } from '@oclif/core';
 
 import AbstractSemanticLayerCommand from '../../abstract-semantic-layer-command';
+import { toVisibleLine, toVisibleText } from '../../utils/visible-text';
 
 function describedLine(name: string, description: SemanticLayerDescription): string {
-  return `  ${name}: ${description.text ?? '(no description)'}`;
+  return `  ${toVisibleLine(name)}: ${toVisibleText(description.text ?? '(no description)', 4)}`;
 }
 
 export default class SemanticLayerGetCommand extends AbstractSemanticLayerCommand {
@@ -46,7 +47,9 @@ export default class SemanticLayerGetCommand extends AbstractSemanticLayerComman
     } catch (error) {
       this.failOnApiError(
         error,
-        `Collection "${flags.collection}" not found in the production environment, or your role cannot reach it.`,
+        `Collection "${toVisibleLine(
+          flags.collection,
+        )}" not found in the production environment, or your role cannot reach it.`,
       );
     }
 
@@ -55,7 +58,9 @@ export default class SemanticLayerGetCommand extends AbstractSemanticLayerComman
       return;
     }
 
-    this.log(`Semantic layer of ${this.chalk.bold(flags.collection)} in ${productionName}`);
+    this.log(
+      `Semantic layer of ${this.chalk.bold(toVisibleLine(flags.collection))} in ${productionName}`,
+    );
     this.logSection('Collection', [describedLine(flags.collection, collection.collection)], '');
     this.logSection(
       'Fields',

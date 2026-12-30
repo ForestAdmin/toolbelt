@@ -179,6 +179,12 @@ describe('semantic-layer:patch', () => {
       'collections/orders/actions/Archive',
       'Action "Archive" of collection "orders"',
     ],
+    [
+      'the name of a missing collection holds a control character',
+      ['--collection', 'or\tders'],
+      'collections/or%09ders',
+      'Collection "or\\tders"',
+    ],
   ])('when %s', (_case, elementArgs, elementPath, label) => {
     it('writes nothing, names the element and exits 1', () =>
       testCli({
@@ -564,6 +570,76 @@ describe('semantic-layer:patch', () => {
               .reply(502, 'Bad Gateway', { 'Content-Type': 'text/plain' }),
         ],
         std: [{ err: '× Bad Gateway (HTTP 502)' }],
+        exitCode: 1,
+      }));
+  });
+
+  describe('when the descriptions hold control characters or several lines', () => {
+    it('sends the text unchanged, shows both as text and aligns the lines after the first', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['-p', '2', '--collection', 'orders', 'New\u001b[1m text\nSecond line'],
+        api: [
+          () => getEnvironmentListValid(),
+          () =>
+            serverApi()
+              .get(`${DESCRIPTIONS_PATH}/collections/orders`)
+              .reply(200, described('Old\r text', 12)),
+          () =>
+            serverApi()
+              .put(`${DESCRIPTIONS_PATH}/collections/orders`, {
+                baseVersionId: 12,
+                text: 'New\u001b[1m text\nSecond line',
+                origin: 'cli',
+              })
+              .reply(200, described('New\u001b[1m text\nSecond line', 13)),
+        ],
+        std: [
+          { out: 'Before: Old\\r text\nAfter:  New\\u001b[1m text\n        Second line' },
+          { not: '\r' },
+        ],
+      }));
+  });
+
+  describe('when the name of the described collection holds a control character', () => {
+    it('shows it as text', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['-p', '2', '--collection', 'or\tders', 'Text'],
+        api: [
+          () => getEnvironmentListValid(),
+          () =>
+            serverApi()
+              .get(`${DESCRIPTIONS_PATH}/collections/or%09ders`)
+              .reply(200, described('Old', 12)),
+          () =>
+            serverApi()
+              .put(`${DESCRIPTIONS_PATH}/collections/or%09ders`)
+              .reply(200, described('Text', 13)),
+        ],
+        std: [{ out: '√ Collection "or\\tders" described in ' }],
+      }));
+  });
+
+  describe('when an API message holds control characters', () => {
+    it('shows them as text and exits 1', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerPatchCommand,
+        commandArgs: ['-p', '2', '--collection', 'orders', 'Text'],
+        api: [
+          () => getEnvironmentListValid(),
+          () =>
+            serverApi()
+              .get(`${DESCRIPTIONS_PATH}/collections/orders`)
+              .reply(502, 'Bad\r\nGateway', { 'Content-Type': 'text/plain' }),
+        ],
+        std: [{ err: '× Bad\\r\\nGateway (HTTP 502)' }],
         exitCode: 1,
       }));
   });
