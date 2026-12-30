@@ -280,7 +280,7 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
       if (!coverageNames.includes(name)) {
         const suggestion = closestName(name, coverageNames);
         this.logger.error(
-          `Unknown collection "${name}", or your role cannot reach it.${
+          `Unknown collection "${toVisibleLine(name)}", or your role cannot reach it.${
             suggestion ? ` Did you mean "${toVisibleLine(suggestion)}"?` : ''
           }`,
         );
@@ -289,7 +289,9 @@ export default class SemanticLayerPullCommand extends AbstractSemanticLayerComma
 
       if (!isPlainFileName(name)) {
         this.logger.error(
-          `Collection "${name}" cannot be pulled, as its name cannot be a file name.`,
+          `Collection "${toVisibleLine(
+            name,
+          )}" cannot be pulled, as its name cannot be a file name.`,
         );
         this.exit(1);
       }

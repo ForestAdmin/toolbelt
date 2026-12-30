@@ -1254,6 +1254,30 @@ describe('semantic-layer:push', () => {
         });
       }));
 
+    it.each([
+      ['a tab and a backslash before a t', 'a\tb', 'a\\tb', 'a\\tb', 'a\\\\tb'],
+      [
+        'a digit with and without a selector',
+        'status1',
+        'status1\ufe0f',
+        'status1',
+        'status1\\ufe0f',
+      ],
+    ])('shows %s differently in the preview', (_, before, after, shownBefore, shownAfter) =>
+      inTemporaryDirectory(directory => {
+        writeFiles(directory, { ...ordersFile, fields: { id: '', status: after } });
+
+        return runPush(directory, {
+          args: ['--dry-run'],
+          api: statusApi({
+            ...ordersLayer,
+            fields: { id: neverDescribed, status: described(before, 11) },
+          }),
+          std: [{ out: `  orders › field status\n    - ${shownBefore}\n    + ${shownAfter}\n` }],
+        });
+      }),
+    );
+
     it('shows an element name as text in the preview', () =>
       inTemporaryDirectory(directory => {
         const name = 'Release\r\ntransfer';

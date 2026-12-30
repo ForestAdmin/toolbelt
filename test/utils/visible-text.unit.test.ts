@@ -23,6 +23,11 @@ describe('visible text', () => {
       ['a supplementary variation selector', 'a\u{e0100}b', 'a\\udb40\\udd00b'],
       ['a blank letter', 'a\u3164b', 'a\\u3164b'],
       ['a tag character after a plain flag', '🏴\u{e0061}', '🏴\\udb40\\udc61'],
+      ['a variation selector after a digit', 'a1\ufe0f', 'a1\\ufe0f'],
+      ['a joiner between a digit and a sign', '1\u200d©', '1\\u200d©'],
+      ['a variation selector after an emoji that needs none', '🚚\ufe0f', '🚚\\ufe0f'],
+      ['a text variation selector', '❤\ufe0e', '❤\\ufe0e'],
+      ['a backslash', 'a\\tb', 'a\\\\tb'],
     ])('shows %s as text', (_, text, expected) => {
       expect.assertions(1);
       expect(toVisibleLine(text)).toBe(expected);

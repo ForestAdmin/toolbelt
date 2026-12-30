@@ -1322,6 +1322,33 @@ describe('semantic-layer:pull', () => {
     });
   });
 
+  describe('when the requested collection name holds a control character', () => {
+    it.each([
+      ['unknown to the coverage', 'or\tders', 'orders', 'Unknown collection "or\\tders"'],
+      [
+        'not a possible file name',
+        'or/\tders',
+        'or/\tders',
+        'Collection "or/\\tders" cannot be pulled',
+      ],
+    ])('shows a name %s as text and exits 1', (_, requested, listed, message) =>
+      inTemporaryDirectory(directory =>
+        runPull(directory, {
+          commandArgs: ['-p', '2', '--dir', directory, '--collection', requested],
+          api: [
+            () => getEnvironmentListValid(),
+            () =>
+              serverApi()
+                .get(`${SEMANTIC_LAYER_PATH}/coverage`)
+                .reply(200, { roles: null, collections: [{ name: listed }] }),
+          ],
+          std: [{ err: `× ${message}` }],
+          exitCode: 1,
+        }),
+      ),
+    );
+  });
+
   describe('when the server sends names that hold control characters', () => {
     const pullOf = (directory, name, options = {}) =>
       runPull(directory, {

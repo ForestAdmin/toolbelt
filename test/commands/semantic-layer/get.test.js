@@ -235,6 +235,36 @@ describe('semantic-layer:get', () => {
         ],
       }));
 
+    it('shows the collection name as text in the title', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerGetCommand,
+        commandArgs: ['-p', '2', '-c', 'or\tders'],
+        api: [
+          () => getEnvironmentListValid(),
+          () => serverApi().get(`${COLLECTIONS_PATH}/or%09ders`).reply(200, styledLayer),
+        ],
+        std: [{ out: 'Semantic layer of or\\tders in ' }],
+      }));
+
+    it('shows the name of a missing collection as text and exits 1', () =>
+      testCli({
+        env: testEnvWithoutSecret,
+        token: 'any',
+        commandClass: SemanticLayerGetCommand,
+        commandArgs: ['-p', '2', '-c', 'or\tders'],
+        api: [
+          () => getEnvironmentListValid(),
+          () =>
+            serverApi()
+              .get(`${COLLECTIONS_PATH}/or%09ders`)
+              .reply(404, { errors: [{ status: 404, detail: 'Collection not found' }] }),
+        ],
+        std: [{ err: '× Collection "or\\tders" not found in the production environment' }],
+        exitCode: 1,
+      }));
+
     it('shows the project names of the list to choose from as text, and keeps one with no name', () =>
       testCli({
         env: testEnvWithoutSecret,
