@@ -16,6 +16,13 @@ describe('visible text', () => {
       ['a byte order mark', '\ufeffab', '\\ufeffab'],
       ['a line separator', 'a\u2028b', 'a\\u2028b'],
       ['a tag character', 'a\u{e0061}b', 'a\\udb40\\udc61b'],
+      ['a direction mark', 'a\u200fb', 'a\\u200fb'],
+      ['a joiner between letters', 'a\u200db', 'a\\u200db'],
+      ['a variation selector after a letter', 'a\ufe0fb', 'a\\ufe0fb'],
+      ['a second variation selector', '❤\ufe0f\ufe0f', '❤\ufe0f\\ufe0f'],
+      ['a supplementary variation selector', 'a\u{e0100}b', 'a\\udb40\\udd00b'],
+      ['a blank letter', 'a\u3164b', 'a\\u3164b'],
+      ['a tag character after a plain flag', '🏴\u{e0061}', '🏴\\udb40\\udc61'],
     ])('shows %s as text', (_, text, expected) => {
       expect.assertions(1);
       expect(toVisibleLine(text)).toBe(expected);
@@ -23,10 +30,10 @@ describe('visible text', () => {
 
     it.each([
       ['accents', 'Numéro de référence, e\u0301'],
-      ['emojis made of several characters', '👩‍💻 🇫🇷 ❤️'],
+      ['emojis made of several characters', '👩‍💻 👩🏽‍💻 👨‍👩‍👧 🇫🇷 ❤️ ❤️‍🔥 🏳️‍🌈 🏴‍☠️ 1️⃣ ©️'],
       ['flags of regions', 'a 🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f} b'],
       ['narrow spaces', 'Prix\u202f: 10\u00a0€'],
-      ['right-to-left text', 'حالة الطلب \u200fשלום'],
+      ['right-to-left text', 'حالة الطلب שלום'],
       ['an empty text', ''],
     ])('keeps %s', (_, text) => {
       expect.assertions(1);

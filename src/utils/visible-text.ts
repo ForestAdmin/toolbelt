@@ -1,7 +1,7 @@
-// Format characters are not control ones, yet some reorder a line or do not display at all. Tag
-// characters are kept in the flag of a region, which is a black flag and up to six of them.
-const HIDDEN_CHARACTERS =
-  /[\p{Cc}\u00ad\u200b\u2028-\u202e\u2060-\u206f\ufeff]|(?<!\u{1f3f4}[\u{e0020}-\u{e007e}]{0,5})[\u{e0000}-\u{e007f}]/gu;
+// Emojis hold characters that display nothing on their own: selectors, joiners, and the tags of the
+// flags of England, Scotland and Wales. Elsewhere such characters are shown as text.
+const EMOJI_OR_HIDDEN_CHARACTER =
+  /(\u{1f3f4}\u{e0067}\u{e0062}(?:\u{e0065}\u{e006e}\u{e0067}|\u{e0073}\u{e0063}\u{e0074}|\u{e0077}\u{e006c}\u{e0073})\u{e007f}|\p{Emoji}[\ufe0e\ufe0f\p{Emoji_Modifier}]?(?:\u200d\p{Extended_Pictographic}[\ufe0f\p{Emoji_Modifier}]?)*)|[\p{Cc}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\ufff9-\ufffb]/gu;
 
 function toEscapeSequence(character: string): string {
   const inJson = JSON.stringify(character).slice(1, -1);
@@ -14,7 +14,10 @@ function toEscapeSequence(character: string): string {
 }
 
 export function toVisibleLine(text: string): string {
-  return text.replace(HIDDEN_CHARACTERS, toEscapeSequence);
+  return text.replace(
+    EMOJI_OR_HIDDEN_CHARACTER,
+    (match, emoji?: string) => emoji ?? toEscapeSequence(match),
+  );
 }
 
 export function toVisibleText(text: string, indent: number): string {
