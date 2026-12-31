@@ -1,3 +1,10 @@
+# [5.35.0](https://github.com/ForestAdmin/toolbelt/compare/v5.34.4...v5.35.0) (2026-12-31)
+
+
+### Features
+
+* **login:** read the password from stdin or FOREST_PASSWORD ([#885](https://github.com/ForestAdmin/toolbelt/issues/885)) ([a22c04d](https://github.com/ForestAdmin/toolbelt/commit/a22c04dc36d2580e1f606a804658084e932cf32c))
+
 ## [5.34.4](https://github.com/ForestAdmin/toolbelt/compare/v5.34.3...v5.34.4) (2026-12-31)
 
 
