@@ -37,7 +37,8 @@ export default function readStdin(missingInputHint: string): Promise<string> {
     });
     process.stdin.on('end', () => {
       cleanup();
-      resolve(data);
+      // Windows PowerShell 5.1 starts a pipe with a byte order mark in a UTF-8 terminal.
+      resolve(data.replace(/^\uFEFF/, ''));
     });
     process.stdin.on('error', error => {
       cleanup();
