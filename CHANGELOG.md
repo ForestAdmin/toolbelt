@@ -1,3 +1,10 @@
+## [5.34.4](https://github.com/ForestAdmin/toolbelt/compare/v5.34.3...v5.34.4) (2026-12-31)
+
+
+### Bug Fixes
+
+* **skills:** check the --ref value before fetching the skills ([#884](https://github.com/ForestAdmin/toolbelt/issues/884)) ([c2d02e6](https://github.com/ForestAdmin/toolbelt/commit/c2d02e68868e61a2ee5eb23c673eff2361284c95))
+
 ## [5.34.3](https://github.com/ForestAdmin/toolbelt/compare/v5.34.2...v5.34.3) (2026-12-30)
 
 
