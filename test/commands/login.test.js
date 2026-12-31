@@ -21,6 +21,7 @@ describe('login', () => {
           commandClass: LoginCommand,
           commandArgs: ['-e', 'smile@gmail.com', '-t', '__invalid_token__'],
           std: [{ err: '× Invalid token. Please enter your authentication token.' }],
+          exitCode: 1,
         }));
     });
     describe('with valid token in args', () => {
@@ -92,6 +93,17 @@ describe('login', () => {
           commandArgs: ['-e', 'some@mail.com', '-t', ''],
           env: { ...testEnvWithoutSecret, FOREST_PASSWORD: '' },
           std: [{ err: '× The provided token is empty. Please provide a valid token.' }],
+          exitCode: 1,
+        }));
+
+      it('should exit with an error when it is incorrect', () =>
+        testCli({
+          commandClass: LoginCommand,
+          commandArgs: ['-e', 'some@mail.com'],
+          env: { ...testEnvWithoutSecret, FOREST_PASSWORD: 'pwd' },
+          api: () => loginInvalid(),
+          std: [{ err: '× Incorrect email or password.' }],
+          exitCode: 1,
         }));
 
       it('should use the token when there is one', () =>
@@ -119,6 +131,20 @@ describe('login', () => {
           });
         },
       );
+
+      it('should exit with an error when it is incorrect', async () => {
+        expect.hasAssertions();
+        readStdin.mockResolvedValueOnce('pwd');
+
+        await testCli({
+          commandClass: LoginCommand,
+          commandArgs: ['-e', 'some@mail.com', '--password-stdin'],
+          env: testEnvWithoutSecret,
+          api: () => loginInvalid(),
+          std: [{ err: '× Incorrect email or password.' }],
+          exitCode: 1,
+        });
+      });
 
       it.each(['', '\n'])('should stop with an error when %j is piped', async piped => {
         expect.hasAssertions();
@@ -187,8 +213,27 @@ describe('login', () => {
           commandArgs: ['-e', 'some@mail.com', '-P', 'pwd'],
           api: () => loginInvalid(),
           std: [{ err: '× Incorrect email or password.' }, { err: DEPRECATION }],
+          exitCode: 1,
         }));
     });
+  });
+
+  describe('with an empty email in args', () => {
+    it.each([
+      ['FOREST_PASSWORD', [], { FOREST_PASSWORD: 'valid_pwd' }],
+      ['--password-stdin', ['--password-stdin'], {}],
+      ['--token', ['-t', 'a-token'], {}],
+      ['no password', [], {}],
+    ])('should stop with an error with %s', (name, args, variables) =>
+      testCli({
+        commandClass: LoginCommand,
+        commandArgs: ['-e', '', ...args],
+        env: { ...testEnvWithoutSecret, ...variables },
+        exitCode: 1,
+        exitMessage:
+          'The --email option is empty. Set it to your account email, or remove it to sign in with the browser.',
+      }),
+    );
   });
 
   describe('with the oidc authentication', () => {
@@ -219,6 +264,7 @@ describe('login', () => {
             },
             { err: '× Error during the authentication: The authentication failed.' },
           ],
+          exitCode: 1,
         }));
     });
   });

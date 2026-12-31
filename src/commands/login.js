@@ -18,9 +18,16 @@ class LoginCommand extends AbstractCommand {
     if (flags['password-stdin'] && (flags.password !== undefined || flags.token !== undefined)) {
       this.error('--password-stdin cannot be used with --password or --token.', { exit: 2 });
     }
+    if (flags.email === '') {
+      this.error(
+        'The --email option is empty. Set it to your account email, or remove it to sign in with the browser.',
+        { exit: 1 },
+      );
+    }
     await this.serverTrust.ensureTrusted();
     const password = await this.readPassword(flags);
-    await this.authenticator.tryLogin({ email: flags.email, password, token: flags.token });
+    const { email, token } = flags;
+    if (!(await this.authenticator.tryLogin({ email, password, token }))) this.exit(1);
   }
 
   async readPassword(flags) {

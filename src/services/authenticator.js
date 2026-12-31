@@ -144,12 +144,14 @@ function Authenticator({
       const token = await this.login(config);
       await this.saveToken(token);
       logger.info('Login successful');
+      return true;
     } catch (error) {
       const message =
         error instanceof ApplicationError
           ? error.message
           : `${ERROR_UNEXPECTED} ${chalk.red(error)}`;
       logger.error(message);
+      return false;
     }
   };
 
