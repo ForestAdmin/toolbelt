@@ -32,7 +32,7 @@ describe('login', () => {
     });
 
     describe('with a valid password in args', () => {
-      it('should login successfully', () =>
+      it('should login successfully, print the deprecation warning and never the password', () =>
         testCli({
           commandClass: LoginCommand,
           commandArgs: ['-e', 'some@mail.com', '-P', 'valid_pwd'],
@@ -59,6 +59,28 @@ describe('login', () => {
           env: { ...testEnvWithoutSecret, FOREST_PASSWORD: 'valid_pwd' },
           api: () => loginValid(),
           std: [{ out: '> Login successful' }],
+        }));
+
+      it('should open the browser when there is no email', () =>
+        testCli({
+          commandClass: LoginCommand,
+          env: { ...testEnvWithoutSecret, FOREST_PASSWORD: 'valid_pwd' },
+          api: () => loginValidOidc(),
+          std: [
+            {
+              out: 'Click on "Log in" on the browser tab which opened automatically or open this link: http://app.localhost/device/check?code=ABCD\nYour confirmation code: USER-CODE',
+            },
+            { out: '> Login successful' },
+          ],
+        }));
+
+      it('should stop with an error when it is empty', () =>
+        testCli({
+          commandClass: LoginCommand,
+          commandArgs: ['-e', 'some@mail.com'],
+          env: { ...testEnvWithoutSecret, FOREST_PASSWORD: '' },
+          std: [{ err: '× The FOREST_PASSWORD variable is empty.' }],
+          exitCode: 1,
         }));
 
       it('should use the token when there is one', () =>
@@ -121,14 +143,18 @@ describe('login', () => {
       });
 
       it.each([
-        ['--password', ['-e', 'some@mail.com', '-P', 'pwd']],
-        ['--token', ['-e', 'some@mail.com', '-t', 'a-token']],
-      ])('should refuse %s at the same time', (name, args) =>
+        ['--password', ['-P', 'a-value'], [{ err: DEPRECATION }]],
+        ['--token', ['-t', 'a-value'], []],
+      ])('should refuse %s at the same time, naming the options only', (name, args, warnings) =>
         testCli({
           commandClass: LoginCommand,
-          commandArgs: [...args, '--password-stdin'],
+          commandArgs: ['-e', 'some@mail.com', ...args, '--password-stdin'],
           env: testEnvWithoutSecret,
-          std: [{ not: 'Login successful' }],
+          std: [
+            ...warnings,
+            { err: '× --password-stdin cannot be used with --password or --token.' },
+            { not: 'a-value' },
+          ],
           exitCode: 2,
         }),
       );
@@ -144,7 +170,7 @@ describe('login', () => {
     });
 
     describe('with an invalid password in args', () => {
-      it('should display incorrect password', () =>
+      it('should display incorrect password after the deprecation warning', () =>
         testCli({
           env: testEnvWithoutSecret,
           commandClass: LoginCommand,

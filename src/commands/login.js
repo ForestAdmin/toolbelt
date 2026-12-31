@@ -14,11 +14,26 @@ class LoginCommand extends AbstractCommand {
 
   async run() {
     const { flags } = await this.parse(LoginCommand);
+    // Not oclif's "exclusive", whose message repeats the values of the options.
+    if (flags['password-stdin'] && (flags.password || flags.token)) {
+      this.logger.error('--password-stdin cannot be used with --password or --token.');
+      this.exit(2);
+    }
     await this.serverTrust.ensureTrusted();
-    const password = flags['password-stdin']
-      ? await this.readPipedPassword()
-      : flags.password || this.env.FOREST_PASSWORD;
+    const password = await this.readPassword(flags);
     await this.authenticator.tryLogin({ email: flags.email, password, token: flags.token });
+  }
+
+  async readPassword(flags) {
+    if (flags['password-stdin']) return this.readPipedPassword();
+    if (flags.password || flags.token || !flags.email) return flags.password;
+    if (this.env.FOREST_PASSWORD === '') {
+      this.logger.error(
+        'The FOREST_PASSWORD variable is empty. Set it to your password, or unset it to sign in with the browser.',
+      );
+      this.exit(1);
+    }
+    return this.env.FOREST_PASSWORD;
   }
 
   async readPipedPassword() {
@@ -52,7 +67,6 @@ LoginCommand.flags = {
   'password-stdin': Flags.boolean({
     description: 'Read your Forest Admin account password from stdin.',
     dependsOn: ['email'],
-    exclusive: ['password', 'token'],
   }),
   token: Flags.string({
     char: 't',

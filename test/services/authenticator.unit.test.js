@@ -317,20 +317,33 @@ describe('services > authenticator', () => {
     });
 
     it('corrects every existing session file when a token is read', async () => {
-      expect.assertions(6);
+      expect.assertions(7);
       await withHome(async ({ authenticator, createFolder, home, logger, modeOf, write }) => {
         nodeFs.chmodSync(home, 0o755);
         createFolder(0o755);
         write('.forest.d/.forestrc', 0o644);
-        write('.forestrc', 0o644);
+        write('.forestrc', 0o640);
+        write('.lumberrc', 0o604);
 
         expect(authenticator.getAuthToken()).toBe('a-token');
 
         expect(modeOf('.forest.d')).toBe(0o700);
         expect(modeOf('.forest.d/.forestrc')).toBe(0o600);
         expect(modeOf('.forestrc')).toBe(0o600);
+        expect(modeOf('.lumberrc')).toBe(0o600);
         expect(modeOf('.')).toBe(0o755);
         expect(logger.warn).not.toHaveBeenCalled();
+      });
+    });
+
+    it('corrects the session files that a logout keeps', async () => {
+      expect.assertions(1);
+      await withHome(async ({ authenticator, modeOf, write }) => {
+        write('.lumberrc', 0o644);
+
+        await authenticator.logout();
+
+        expect(modeOf('.lumberrc')).toBe(0o600);
       });
     });
 

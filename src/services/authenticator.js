@@ -39,14 +39,24 @@ function Authenticator({
     }
   };
 
+  const sessionFilesIn = path => [
+    `${path}/.forest.d/.forestrc`,
+    `${path}/.forestrc`,
+    `${path}/.lumberrc`,
+  ];
+
+  const restrictSessionFiles = path => {
+    restrictToOwner(`${path}/.forest.d`, OWNER_ONLY_FOLDER);
+    sessionFilesIn(path).forEach(file => restrictToOwner(file, OWNER_ONLY_FILE));
+  };
+
   /**
    * @param {string?} path
    * @returns {string|null}
    */
   this.getAuthToken = (path = env.TOKEN_PATH) => {
-    const paths = [`${path}/.forest.d/.forestrc`, `${path}/.forestrc`, `${path}/.lumberrc`];
-    restrictToOwner(`${path}/.forest.d`, OWNER_ONLY_FOLDER);
-    paths.forEach(file => restrictToOwner(file, OWNER_ONLY_FILE));
+    const paths = sessionFilesIn(path);
+    restrictSessionFiles(path);
 
     for (let i = 0; i < paths.length; i += 1) {
       const token = this.getVerifiedToken(paths[i]);
@@ -72,8 +82,7 @@ function Authenticator({
     const path = `${env.TOKEN_PATH}/.forest.d`;
     await mkdirp(path, { mode: OWNER_ONLY_FOLDER });
     const forestrcPath = `${path}/.forestrc`;
-    restrictToOwner(path, OWNER_ONLY_FOLDER);
-    restrictToOwner(forestrcPath, OWNER_ONLY_FILE);
+    restrictSessionFiles(env.TOKEN_PATH);
     fs.writeFileSync(forestrcPath, token, { mode: OWNER_ONLY_FILE });
   };
 
@@ -97,6 +106,7 @@ function Authenticator({
 
   this.logout = async (opts = {}) => {
     const basePath = env.TOKEN_PATH;
+    restrictSessionFiles(basePath);
 
     const pathForestrc = `${basePath}/.forestrc`;
     const forestToken = this.getVerifiedToken(pathForestrc);
