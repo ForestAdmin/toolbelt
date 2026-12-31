@@ -16,6 +16,7 @@ import {
   manifestAgents,
   manifestRefs,
   mergeBlock,
+  parseMarketplaceRef,
   readManifest,
   refsAfter,
   removeStaleSkillFiles,
@@ -23,6 +24,8 @@ import {
   upgradePlugins,
   writeManifest,
 } from '../../services/skills/skills-manager';
+
+const NEEDS_NO_QUOTES = /^[\w./+-]+$/;
 
 export default class SkillsUpdateCommand extends AbstractCommand {
   static override description =
@@ -32,7 +35,11 @@ export default class SkillsUpdateCommand extends AbstractCommand {
     'left untouched.';
 
   static override flags = {
-    ref: Flags.string({ description: 'Marketplace version (git ref).', default: 'main' }),
+    ref: Flags.string({
+      description: 'Marketplace version: a branch, a tag, or a commit SHA of the main branch.',
+      default: 'main',
+      parse: parseMarketplaceRef,
+    }),
   };
 
   async run(): Promise<void> {
@@ -52,14 +59,23 @@ export default class SkillsUpdateCommand extends AbstractCommand {
     // judged by the ref its own content came from, since one run can leave agents on different refs.
     const refs = manifestRefs(manifest);
     const pinned = [...new Set(Object.values(refs))].filter(ref => ref && ref !== flags.ref);
-    pinned.forEach(ref => {
+    const hints = await Promise.all(
+      pinned.map(ref =>
+        parseMarketplaceRef(ref).then(
+          () =>
+            NEEDS_NO_QUOTES.test(ref)
+              ? `Pass ${this.chalk.bold(`--ref ${ref}`)} to stay pinned.`
+              : 'To stay pinned, pass it as --ref, quoted for your shell.',
+          error => `Passing it as --ref fails for now: ${error.message}`,
+        ),
+      ),
+    );
+    pinned.forEach((ref, index) => {
       const labels = Object.keys(refs)
         .filter(agent => refs[agent] === ref)
         .map(agent => AGENT_LABELS[agent as Agent]);
-      this.logger.warn(
-        `${labels.join(', ')}: skills were installed from "${ref}"; updating to "${flags.ref}". ` +
-          `Pass ${this.chalk.bold(`--ref ${ref}`)} to stay pinned.`,
-      );
+      const move = `skills were installed from ${JSON.stringify(ref)}; updating to "${flags.ref}"`;
+      this.logger.warn(`${labels.join(', ')}: ${move}. ${hints[index]}`);
     });
 
     // Refresh exactly the agents the install targeted: refreshing one agent must never treat

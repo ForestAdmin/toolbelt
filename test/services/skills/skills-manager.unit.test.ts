@@ -20,6 +20,7 @@ import {
   manifestAgents,
   manifestRefs,
   mergeBlock,
+  parseMarketplaceRef,
   readManifest,
   refsAfter,
   removeStaleSkillFiles,
@@ -44,6 +45,36 @@ function mockHttp(outcome: { body?: Buffer } | Record<string, unknown>, { fails 
       responseType: () => (fails ? Promise.reject(outcome) : Promise.resolve(outcome)),
     }),
   });
+}
+
+const setHeader = jest.fn();
+const setTimeouts = jest.fn();
+const timeouts = { response: 15000, deadline: 30000 };
+const notFound = () => Object.assign(new Error('Not Found'), { status: 404 });
+
+// superagent's `get().set().timeout()` resolving to a JSON `body`, or rejecting with an error.
+function mockJson(body: Record<string, unknown>, { fails = false } = {}) {
+  httpGet.mockReset();
+  setHeader.mockReset();
+  setTimeouts.mockReset();
+  setTimeouts.mockImplementation(() => (fails ? Promise.reject(body) : Promise.resolve({ body })));
+  setHeader.mockReturnValue({ timeout: setTimeouts });
+  httpGet.mockReturnValue({ set: setHeader });
+}
+
+// Answers each GitHub API resource of `answers` with its JSON; any other is a 404.
+function mockGitHub(answers: Record<string, Record<string, unknown>>) {
+  const root = `https://api.github.com/repos/${MARKETPLACE_REPO}/`;
+  httpGet.mockReset();
+  httpGet.mockImplementation(url => ({
+    set: () => ({
+      timeout: () => {
+        const body = answers[url.replace(root, '')];
+
+        return body ? Promise.resolve({ body }) : Promise.reject(notFound());
+      },
+    }),
+  }));
 }
 
 // The temp dir `fetchMarketplace` creates, so a test can check it is gone afterwards.
@@ -703,13 +734,49 @@ describe('skills-manager', () => {
       );
     });
 
-    it('refuses to pin Claude Code to a commit SHA, which it cannot clone, before running anything', () => {
-      expect.assertions(2);
+    it.each([
+      ['a name that reads like a short commit', '2024'],
+      ['a name that reads like a longer commit', '20260101'],
+      ['a full commit SHA', 'a0a505f3c1d2a0a505f3c1d2a0a505f3c1d2a0a5'],
+    ])('leaves %s to Claude Code, which knows what it can clone', (_, ref) => {
+      expect.assertions(1);
       mockCli();
-      expect(() => installPlugins('claude', 'a0a505f3c1d2')).toThrow(
-        'Claude Code clones the marketplace by branch or tag, so it cannot pin commit "a0a505f3c1d2". Pass a tag or a branch as --ref instead.',
+      installPlugins('claude', ref);
+      expect(spawnSync).toHaveBeenCalledWith(
+        'claude',
+        [
+          'plugin',
+          'marketplace',
+          'add',
+          `https://github.com/${MARKETPLACE_REPO}.git#${ref}`,
+          '--scope',
+          'project',
+        ],
+        expect.anything(),
       );
-      expect(spawnSync).not.toHaveBeenCalled();
+    });
+
+    const acceptedByClaude =
+      'Claude Code takes a branch, a tag or, in recent versions, a full 40-character commit SHA as --ref.';
+
+    it.each(['4e47', '4e47ac5'])(
+      'says what Claude Code takes when it cannot clone the commit "%s"',
+      ref => {
+        expect.assertions(2);
+        mockCli({ failing: /marketplace add/ });
+        expect(() => installPlugins('claude', ref)).toThrow(acceptedByClaude);
+        expect(spawnSync).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it.each([
+      ['claude', 'v1'],
+      ['codex', '4e47ac5'],
+    ] as const)('keeps the plain failure for %s with "%s"', (agent, ref) => {
+      expect.assertions(2);
+      mockCli({ failing: /marketplace add/ });
+      expect(() => installPlugins(agent, ref)).toThrow(/marketplace add` failed/);
+      expect(() => installPlugins(agent, ref)).not.toThrow(acceptedByClaude);
     });
 
     it('gives an agent CLI a finite time, shorter for the version check', () => {
@@ -828,18 +895,244 @@ describe('skills-manager', () => {
     });
   });
 
+  describe('parseMarketplaceRef', () => {
+    const expected = `--ref must be a branch name, a tag name or a commit SHA of ${MARKETPLACE_REPO}, such as main.`;
+    const sha = 'a0a505f3c1d2a0a505f3c1d2a0a505f3c1d2a0a5';
+
+    it.each([
+      'main',
+      'feature/deploy-targets',
+      'v2.1.0',
+      'build+1@next',
+      'été',
+      'pull-requests',
+      'feature/pull/1',
+      'v2-gamma',
+      'abc',
+    ])('keeps the branch or tag name "%s" without any request', async ref => {
+      expect.assertions(2);
+      httpGet.mockReset();
+      await expect(parseMarketplaceRef(ref)).resolves.toBe(ref);
+      expect(httpGet).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      '',
+      '@',
+      'a..b',
+      'a%b',
+      'a?b',
+      'a#b',
+      'a b',
+      'a\tb',
+      'a\\b',
+      'a~1',
+      'a^0',
+      'a:b',
+      'a*',
+      'a[b',
+      'a@{1}',
+      '-a',
+      '+a',
+      '/a',
+      'a/',
+      'a//b',
+      '.a',
+      'a/.b',
+      'a.',
+      'a.lock',
+      'a.lock/b',
+      'pull/1/head',
+      'refs/pull/1/head',
+      'refs/other/a',
+      'refs/heads/main',
+      'refs/tags/v1',
+    ])('refuses "%s" without any request', async ref => {
+      expect.assertions(2);
+      httpGet.mockReset();
+      await expect(parseMarketplaceRef(ref)).rejects.toThrow(expected);
+      expect(httpGet).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['identical', sha],
+      ['behind', sha],
+      ['behind', sha.slice(0, 7)],
+      ['behind', sha.slice(0, 4)],
+      ['behind', sha.toUpperCase()],
+    ])('keeps a commit that is %s to main (%s)', async (status, ref) => {
+      expect.assertions(4);
+      mockJson({ status });
+      await expect(parseMarketplaceRef(ref)).resolves.toBe(ref);
+      expect(httpGet).toHaveBeenCalledWith(
+        `https://api.github.com/repos/${MARKETPLACE_REPO}/compare/main...${ref}`,
+      );
+      // GitHub's API answers 403 to a request that has none.
+      expect(setHeader).toHaveBeenCalledWith('User-Agent', 'forest-cli');
+      expect(setTimeouts).toHaveBeenCalledWith(timeouts);
+    });
+
+    it.each(['ahead', 'diverged'])('refuses a commit that is %s from main', async status => {
+      expect.assertions(1);
+      mockGitHub({ [`compare/main...${sha}`]: { status } });
+      await expect(parseMarketplaceRef(sha)).rejects.toThrow(
+        `Commit "${sha}" is not on the main branch of ${MARKETPLACE_REPO}. Check the --ref value.`,
+      );
+    });
+
+    it.each(['heads', 'tags'])(
+      'keeps a name that reads like a commit when it is one of the %s',
+      async kind => {
+        expect.assertions(1);
+        mockGitHub({
+          'compare/main...2024': { status: 'ahead' },
+          [`git/ref/${kind}/2024`]: { ref: `refs/${kind}/2024` },
+        });
+        await expect(parseMarketplaceRef('2024')).resolves.toBe('2024');
+      },
+    );
+
+    it('refuses a commit GitHub does not know', async () => {
+      expect.assertions(1);
+      mockJson({ status: 404 }, { fails: true });
+      await expect(parseMarketplaceRef(sha)).rejects.toThrow(
+        `Commit "${sha}" is not on the main branch of ${MARKETPLACE_REPO}. Check the --ref value.`,
+      );
+    });
+
+    it.each([
+      [
+        "GitHub's explanation",
+        {
+          status: 403,
+          message: 'Forbidden',
+          response: { body: { message: 'API rate limit exceeded' } },
+        },
+        'API rate limit exceeded',
+      ],
+      ['the network error', { message: 'socket hang up' }, 'socket hang up'],
+    ])('refuses a commit it could not look up, with %s', async (_, error, cause) => {
+      expect.assertions(1);
+      mockJson(error, { fails: true });
+      await expect(parseMarketplaceRef(sha)).rejects.toThrow(
+        `Could not check --ref "${sha}" on GitHub: ${cause}. Retry later, or pass --ref main.`,
+      );
+    });
+  });
+
+  describe('parseMarketplaceRef, with a name that ends like a commit', () => {
+    const name = 'fix/add-gaffe';
+
+    it.each([
+      ['branch', [`git/ref/heads/${name}`]],
+      ['tag', [`git/ref/heads/${name}`, `git/ref/tags/${name}`]],
+    ])('keeps it when it is a %s', async (_, resources) => {
+      expect.assertions(2);
+      mockGitHub({ [resources[resources.length - 1]]: { ref: name } });
+      await expect(parseMarketplaceRef(name)).resolves.toBe(name);
+      expect(httpGet.mock.calls).toStrictEqual(
+        resources.map(resource => [`https://api.github.com/repos/${MARKETPLACE_REPO}/${resource}`]),
+      );
+    });
+
+    it.each([name, 'v1-2-gABCDEF0'])('refuses "%s" when it is neither', async ref => {
+      expect.assertions(1);
+      mockGitHub({});
+      await expect(parseMarketplaceRef(ref)).rejects.toThrow(
+        `--ref must be a branch name, a tag name or a commit SHA of ${MARKETPLACE_REPO}, such as main.`,
+      );
+    });
+  });
+
   describe('fetchMarketplace', () => {
+    const archive = `https://codeload.github.com/${MARKETPLACE_REPO}/tar.gz`;
+
+    // `answers` maps each archive URL to its outcome; any other URL is a 404.
+    function mockArchives(answers: Record<string, unknown>) {
+      httpGet.mockReset();
+      setTimeouts.mockReset();
+      httpGet.mockImplementation(url => {
+        setTimeouts.mockReturnValue({
+          responseType: () =>
+            url in answers ? Promise.resolve(answers[url]) : Promise.reject(notFound()),
+        });
+
+        return { timeout: setTimeouts };
+      });
+    }
+
+    function marketplaceArchive(): Buffer {
+      const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-tarball-'));
+      try {
+        fs.mkdirSync(path.join(staging, 'ai-marketplace-x'));
+        const tgz = path.join(staging, 'bundle.tgz');
+        tar.c({ gzip: true, file: tgz, cwd: staging, sync: true }, ['ai-marketplace-x']);
+
+        return fs.readFileSync(tgz);
+      } finally {
+        fs.rmSync(staging, { recursive: true, force: true });
+      }
+    }
+
+    const sha = 'a0a505f3c1d2a0a505f3c1d2a0a505f3c1d2a0a5';
+
+    it.each([
+      ['a branch', 'main', ['refs/heads/main']],
+      ['a branch with a slash', 'feature/a', ['refs/heads/feature/a']],
+      ['a branch with special characters', 'a+b/é', ['refs/heads/a%2Bb/%C3%A9']],
+      ['a tag, after looking for a branch', 'v1', ['refs/heads/v1', 'refs/tags/v1']],
+      ['a commit', sha, [sha]],
+      ['an abbreviated commit', sha.slice(0, 4), [sha.slice(0, 4)]],
+    ])('downloads %s', async (_, ref, paths) => {
+      expect.assertions(3);
+      const urls = paths.map(name => `${archive}/${name}`);
+      mockArchives({ [urls[urls.length - 1]]: { body: marketplaceArchive() } });
+      const { root, cleanup } = await fetchMarketplace(ref);
+      cleanup();
+      expect(path.basename(root)).toBe('ai-marketplace-x');
+      expect(httpGet.mock.calls).toStrictEqual(urls.map(url => [url]));
+      expect(setTimeouts.mock.calls).toStrictEqual(urls.map(() => [timeouts]));
+    });
+
+    it('requests nothing when the name does not survive as a URL path', async () => {
+      expect.assertions(2);
+      mockArchives({});
+      await expect(fetchMarketplace('./a')).rejects.toThrow(
+        `--ref must be a branch name, a tag name or a commit SHA of ${MARKETPLACE_REPO}, such as main.`,
+      );
+      expect(httpGet).not.toHaveBeenCalled();
+    });
+
     it('names the --ref when the marketplace has no such ref, and removes its temp dir', async () => {
       expect.assertions(3);
-      mockHttp({ status: 404 }, { fails: true });
+      mockArchives({});
       const tempDir = spyOnTempDir();
       await expect(fetchMarketplace('nope')).rejects.toThrow(
         `Forest marketplace ref "nope" not found in ${MARKETPLACE_REPO}. Check the --ref value.`,
       );
-      expect(httpGet).toHaveBeenCalledWith(
-        `https://codeload.github.com/${MARKETPLACE_REPO}/tar.gz/nope`,
-      );
+      expect(httpGet.mock.calls).toStrictEqual([
+        [`${archive}/refs/heads/nope`],
+        [`${archive}/refs/tags/nope`],
+      ]);
       expect(fs.existsSync(tempDir())).toBe(false);
+    });
+
+    it('names the --ref of a missing commit after a single request', async () => {
+      expect.assertions(2);
+      mockArchives({});
+      await expect(fetchMarketplace(sha)).rejects.toThrow(
+        `Forest marketplace ref "${sha}" not found in ${MARKETPLACE_REPO}. Check the --ref value.`,
+      );
+      expect(httpGet.mock.calls).toStrictEqual([[`${archive}/${sha}`]]);
+    });
+
+    it('does not look for a tag when the branch request fails for another reason', async () => {
+      expect.assertions(2);
+      mockHttp({ status: 500, message: 'Internal Server Error' }, { fails: true });
+      await expect(fetchMarketplace('v1')).rejects.toThrow(
+        `Could not fetch the Forest marketplace (${MARKETPLACE_REPO}): Internal Server Error`,
+      );
+      expect(httpGet).toHaveBeenCalledTimes(1);
     });
 
     it('says the connection timed out when the fetch times out', async () => {

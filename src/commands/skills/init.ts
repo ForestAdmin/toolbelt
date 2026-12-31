@@ -24,6 +24,7 @@ import {
   manifestAgents,
   manifestRefs,
   mergeBlock,
+  parseMarketplaceRef,
   pluginInstallCommand,
   readManifest,
   refsAfter,
@@ -44,7 +45,11 @@ export default class SkillsInitCommand extends AbstractCommand {
       multiple: true,
       options: [...ALL_AGENTS],
     }),
-    ref: Flags.string({ description: 'Marketplace version (git ref).', default: 'main' }),
+    ref: Flags.string({
+      description: 'Marketplace version: a branch, a tag, or a commit SHA of the main branch.',
+      default: 'main',
+      parse: parseMarketplaceRef,
+    }),
     force: Flags.boolean({
       description: 'Overwrite skill files already installed by a previous run (copy route only).',
       default: false,

@@ -135,6 +135,79 @@ export type Manifest = {
   files: string[];
 };
 
+const REQUEST_TIMEOUT = { response: 15000, deadline: 30000 }; // don't hang on a stalled connection
+
+// git resolves a commit from its first 4 characters.
+const looksLikeCommitSha = (ref: string) => /^[0-9a-f]{4,40}$/i.test(ref);
+
+/** What `git check-ref-format --branch` refuses, plus `%`, `#` and a leading `+`. */
+const INVALID_REF = /^@?$|^[-+/.]|[\s\p{Cc}~^:?*[\\%#]|\.\.|\/\/|\/\.|@\{|\.lock(?:\/|$)|[/.]$/u;
+const FULL_NAME_OR_PULL_REQUEST = /^(?:refs|pull)\//i;
+/** git reads a `git describe` name (`v1-2-gabcdef0`) as a commit, unless a branch or a tag has it. */
+const ENDS_LIKE_A_COMMIT = /-g[0-9a-f]{4,}$/i;
+const INVALID_REF_MESSAGE = `--ref must be a branch name, a tag name or a commit SHA of ${MARKETPLACE_REPO}, such as main.`;
+
+const encodePath = (gitPath: string) => gitPath.split('/').map(encodeURIComponent).join('/');
+
+/** The JSON GitHub answers about `ref`, or undefined when it does not exist. */
+async function askGitHub(ref: string, resource: string): Promise<{ status?: string } | undefined> {
+  try {
+    const { body } = await superagent
+      .get(`https://api.github.com/repos/${MARKETPLACE_REPO}/${resource}${encodePath(ref)}`)
+      .set('User-Agent', 'forest-cli') // GitHub's API answers 403 without one
+      .timeout(REQUEST_TIMEOUT);
+
+    return body;
+  } catch (err) {
+    if (err.status === 404) return undefined;
+    const cause = err.response?.body?.message ?? err.message;
+    throw new Error(
+      `Could not check --ref "${ref}" on GitHub: ${cause}. Retry later, or pass --ref main.`,
+    );
+  }
+}
+
+const isBranchOrTag = async (name: string) =>
+  Boolean((await askGitHub(name, 'git/ref/heads/')) ?? (await askGitHub(name, 'git/ref/tags/')));
+
+/** The marketplace is published from `main`, so a pinned commit has to be on it. */
+async function assertCommitIsPublished(sha: string): Promise<void> {
+  const status = (await askGitHub(sha, 'compare/main...'))?.status;
+  if (status !== 'identical' && status !== 'behind' && !(await isBranchOrTag(sha))) {
+    throw new Error(
+      `Commit "${sha}" is not on the main branch of ${MARKETPLACE_REPO}. Check the --ref value.`,
+    );
+  }
+}
+
+/** `parse` of the `--ref` flag: returns the ref unchanged, or throws. */
+export async function parseMarketplaceRef(ref: string): Promise<string> {
+  if (
+    INVALID_REF.test(ref) ||
+    FULL_NAME_OR_PULL_REQUEST.test(ref) ||
+    (ENDS_LIKE_A_COMMIT.test(ref) && !(await isBranchOrTag(ref)))
+  ) {
+    throw new Error(INVALID_REF_MESSAGE);
+  }
+  if (looksLikeCommitSha(ref)) await assertCommitIsPublished(ref);
+
+  return ref;
+}
+
+function archiveUrl(gitPath: string): string {
+  const url = `https://codeload.github.com/${MARKETPLACE_REPO}/tar.gz/${encodePath(gitPath)}`;
+  if (new URL(url).href !== url) throw new Error(INVALID_REF_MESSAGE);
+
+  return url;
+}
+
+/** Full names, so that a short name only ever means a branch or a tag. */
+const archiveUrls = (ref: string) =>
+  (looksLikeCommitSha(ref) ? [ref] : [`refs/heads/${ref}`, `refs/tags/${ref}`]).map(archiveUrl);
+
+const downloadArchive = (url: string) =>
+  superagent.get(url).timeout(REQUEST_TIMEOUT).responseType('blob');
+
 /**
  * Download + extract the marketplace tarball at `ref`. Returns the extracted root dir and a
  * `cleanup` the caller must run (in a finally) to delete the temp dir — otherwise every
@@ -148,14 +221,13 @@ export async function fetchMarketplace(
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'forest-skills-'));
   const cleanup = () => fs.rmSync(tmp, { recursive: true, force: true });
   try {
-    // Generic archive path (not `refs/heads/…`) so `ref` accepts branches, tags, and SHAs alike.
-    const url = `https://codeload.github.com/${MARKETPLACE_REPO}/tar.gz/${ref}`;
+    const [url, fallbackUrl] = archiveUrls(ref);
     let res;
     try {
-      res = await superagent
-        .get(url)
-        .timeout({ response: 15000, deadline: 30000 }) // don't hang forever on a stalled connection
-        .responseType('blob');
+      res = await downloadArchive(url).catch(err => {
+        if (err.status === 404 && fallbackUrl) return downloadArchive(fallbackUrl);
+        throw err;
+      });
     } catch (err) {
       if (err.status === 404) {
         throw new Error(
@@ -479,20 +551,12 @@ export function hasPluginCli(agent: PluginAgent): boolean {
   return runCli(PLUGIN_BINS[agent], ['--version'], VERSION_CHECK_TIMEOUT_MS).ok;
 }
 
-const looksLikeCommitSha = (ref: string) => /^[0-9a-f]{7,40}$/i.test(ref);
-
 /**
  * Marketplace source for an agent CLI. Both read the same `.claude-plugin/marketplace.json`.
  * A non-default ref is passed the way each CLI accepts it: Codex has `--ref`, Claude Code takes
  * it appended to a full git URL (`....git#ref`) since the `owner/repo` shorthand has no ref form.
  */
 function marketplaceAddArgs(agent: PluginAgent, ref: string): string[] {
-  if (agent === 'claude' && looksLikeCommitSha(ref)) {
-    throw new Error(
-      `Claude Code clones the marketplace by branch or tag, so it cannot pin commit "${ref}". ` +
-        'Pass a tag or a branch as --ref instead.',
-    );
-  }
   if (agent === 'codex') {
     return [
       'plugin',
@@ -537,9 +601,13 @@ function addMarketplace(agent: PluginAgent, ref: string): void {
   const bin = PLUGIN_BINS[agent];
   const added = runCli(bin, marketplaceAddArgs(agent, ref));
   if (!added.ok) {
+    const accepted =
+      agent === 'claude' && looksLikeCommitSha(ref)
+        ? ' Claude Code takes a branch, a tag or, in recent versions, a full 40-character commit SHA as --ref.'
+        : '';
     throw new Error(
       `\`${bin} plugin marketplace add\` failed: ${added.output || 'unknown error'}. ` +
-        'Nothing was changed for this agent.',
+        `Nothing was changed for this agent.${accepted}`,
     );
   }
 }
