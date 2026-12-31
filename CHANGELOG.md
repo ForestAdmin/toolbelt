@@ -1,3 +1,10 @@
+## [5.35.1](https://github.com/ForestAdmin/toolbelt/compare/v5.35.0...v5.35.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **stdin:** read text piped from Windows PowerShell 5.1 ([#886](https://github.com/ForestAdmin/toolbelt/issues/886)) ([dcdfb3d](https://github.com/ForestAdmin/toolbelt/commit/dcdfb3d4493bfb9d3769f95be8e376d5ec3e7f59))
+
 # [5.35.0](https://github.com/ForestAdmin/toolbelt/compare/v5.34.4...v5.35.0) (2026-12-31)
 
 
