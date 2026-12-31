@@ -557,12 +557,6 @@ export function hasPluginCli(agent: PluginAgent): boolean {
  * it appended to a full git URL (`....git#ref`) since the `owner/repo` shorthand has no ref form.
  */
 function marketplaceAddArgs(agent: PluginAgent, ref: string): string[] {
-  if (agent === 'claude' && ref.length >= 7 && looksLikeCommitSha(ref)) {
-    throw new Error(
-      `Claude Code clones the marketplace by branch or tag, so it cannot pin commit "${ref}". ` +
-        'Pass a tag or a branch as --ref instead.',
-    );
-  }
   if (agent === 'codex') {
     return [
       'plugin',
@@ -607,9 +601,13 @@ function addMarketplace(agent: PluginAgent, ref: string): void {
   const bin = PLUGIN_BINS[agent];
   const added = runCli(bin, marketplaceAddArgs(agent, ref));
   if (!added.ok) {
+    const accepted =
+      agent === 'claude' && looksLikeCommitSha(ref)
+        ? ' Claude Code takes a branch, a tag or, in recent versions, a full 40-character commit SHA as --ref.'
+        : '';
     throw new Error(
       `\`${bin} plugin marketplace add\` failed: ${added.output || 'unknown error'}. ` +
-        'Nothing was changed for this agent.',
+        `Nothing was changed for this agent.${accepted}`,
     );
   }
 }

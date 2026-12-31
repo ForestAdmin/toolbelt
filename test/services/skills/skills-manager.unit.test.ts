@@ -734,17 +734,21 @@ describe('skills-manager', () => {
       );
     });
 
-    it('leaves a name too short for a commit SHA to Claude Code, which looks for a branch or a tag', () => {
+    it.each([
+      ['a name that reads like a short commit', '2024'],
+      ['a name that reads like a longer commit', '20260101'],
+      ['a full commit SHA', 'a0a505f3c1d2a0a505f3c1d2a0a505f3c1d2a0a5'],
+    ])('leaves %s to Claude Code, which knows what it can clone', (_, ref) => {
       expect.assertions(1);
       mockCli();
-      installPlugins('claude', '2024');
+      installPlugins('claude', ref);
       expect(spawnSync).toHaveBeenCalledWith(
         'claude',
         [
           'plugin',
           'marketplace',
           'add',
-          `https://github.com/${MARKETPLACE_REPO}.git#2024`,
+          `https://github.com/${MARKETPLACE_REPO}.git#${ref}`,
           '--scope',
           'project',
         ],
@@ -752,13 +756,27 @@ describe('skills-manager', () => {
       );
     });
 
-    it('refuses to pin Claude Code to a commit SHA, which it cannot clone, before running anything', () => {
+    const acceptedByClaude =
+      'Claude Code takes a branch, a tag or, in recent versions, a full 40-character commit SHA as --ref.';
+
+    it.each(['4e47', '4e47ac5'])(
+      'says what Claude Code takes when it cannot clone the commit "%s"',
+      ref => {
+        expect.assertions(2);
+        mockCli({ failing: /marketplace add/ });
+        expect(() => installPlugins('claude', ref)).toThrow(acceptedByClaude);
+        expect(spawnSync).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it.each([
+      ['claude', 'v1'],
+      ['codex', '4e47ac5'],
+    ] as const)('keeps the plain failure for %s with "%s"', (agent, ref) => {
       expect.assertions(2);
-      mockCli();
-      expect(() => installPlugins('claude', 'a0a505f3c1d2')).toThrow(
-        'Claude Code clones the marketplace by branch or tag, so it cannot pin commit "a0a505f3c1d2". Pass a tag or a branch as --ref instead.',
-      );
-      expect(spawnSync).not.toHaveBeenCalled();
+      mockCli({ failing: /marketplace add/ });
+      expect(() => installPlugins(agent, ref)).toThrow(/marketplace add` failed/);
+      expect(() => installPlugins(agent, ref)).not.toThrow(acceptedByClaude);
     });
 
     it('gives an agent CLI a finite time, shorter for the version check', () => {

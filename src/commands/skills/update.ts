@@ -25,6 +25,8 @@ import {
   writeManifest,
 } from '../../services/skills/skills-manager';
 
+const NEEDS_NO_QUOTES = /^[\w./+-]+$/;
+
 export default class SkillsUpdateCommand extends AbstractCommand {
   static override description =
     'Refresh what `forest skills:init` installed (anti-drift): re-installs the Forest plugin for ' +
@@ -58,23 +60,22 @@ export default class SkillsUpdateCommand extends AbstractCommand {
     const refs = manifestRefs(manifest);
     const pinned = [...new Set(Object.values(refs))].filter(ref => ref && ref !== flags.ref);
     const hints = await Promise.all(
-      pinned.map(ref => {
-        const flag = this.chalk.bold(`--ref ${ref}`);
-
-        return parseMarketplaceRef(ref).then(
-          () => `Pass ${flag} to stay pinned.`,
-          error => `Passing ${flag} fails for now: ${error.message}`,
-        );
-      }),
+      pinned.map(ref =>
+        parseMarketplaceRef(ref).then(
+          () =>
+            NEEDS_NO_QUOTES.test(ref)
+              ? `Pass ${this.chalk.bold(`--ref ${ref}`)} to stay pinned.`
+              : 'To stay pinned, pass it as --ref, quoted for your shell.',
+          error => `Passing it as --ref fails for now: ${error.message}`,
+        ),
+      ),
     );
     pinned.forEach((ref, index) => {
       const labels = Object.keys(refs)
         .filter(agent => refs[agent] === ref)
         .map(agent => AGENT_LABELS[agent as Agent]);
-      this.logger.warn(
-        `${labels.join(', ')}: skills were installed from "${ref}"; updating to "${flags.ref}". ` +
-          `${hints[index]}`,
-      );
+      const move = `skills were installed from ${JSON.stringify(ref)}; updating to "${flags.ref}"`;
+      this.logger.warn(`${labels.join(', ')}: ${move}. ${hints[index]}`);
     });
 
     // Refresh exactly the agents the install targeted: refreshing one agent must never treat
