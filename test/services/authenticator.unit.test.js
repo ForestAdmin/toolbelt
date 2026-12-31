@@ -263,7 +263,7 @@ describe('services > authenticator', () => {
   describe('session file modes', () => {
     async function withHome(callback, dependencies = {}) {
       const home = nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), 'toolbelt-home-'));
-      const logger = { warn: jest.fn() };
+      const logger = { info: jest.fn(), warn: jest.fn() };
       const authenticator = new Authenticator({
         env: { TOKEN_PATH: home },
         fs: nodeFs,
@@ -385,6 +385,58 @@ describe('services > authenticator', () => {
           fs: { ...nodeFs, chmodSync },
         },
       );
+    });
+
+    it.each(['.forestrc', '.forest.d/.forestrc'])(
+      'deletes %s on logout when it cannot be read, and warns once',
+      async name => {
+        expect.assertions(4);
+        const deleteApplicationToken = jest.fn();
+        await withHome(
+          async ({ authenticator, createFolder, home, logger, write }) => {
+            createFolder(0o700);
+            write(name, 0o000);
+
+            await authenticator.logout();
+
+            expect(nodeFs.existsSync(nodePath.join(home, name))).toBe(false);
+            expect(deleteApplicationToken).not.toHaveBeenCalled();
+            expect(logger.warn).toHaveBeenCalledTimes(1);
+            expect(logger.warn).toHaveBeenCalledWith(
+              `${home}/${name} could not be read: it was deleted, but its session was not ended on the Forest server.`,
+              { std: 'err' },
+            );
+          },
+          { applicationTokenService: { deleteApplicationToken } },
+        );
+      },
+    );
+
+    it('saves the token of a new login over a file that cannot be read', async () => {
+      expect.assertions(2);
+      await withHome(async ({ authenticator, createFolder, home, write }) => {
+        createFolder(0o700);
+        write('.forest.d/.forestrc', 0o000);
+        jest.spyOn(authenticator, 'login').mockResolvedValue('a-new-token');
+
+        await expect(authenticator.tryLogin({})).resolves.toBe(true);
+
+        expect(nodeFs.readFileSync(nodePath.join(home, '.forest.d/.forestrc'), 'utf8')).toBe(
+          'a-new-token',
+        );
+      });
+    });
+
+    it('fails the logout when the file can be neither read nor deleted', async () => {
+      expect.assertions(2);
+      await withHome(async ({ authenticator, createFolder, home, logger }) => {
+        createFolder(0o000);
+
+        await expect(authenticator.logout({ log: true })).rejects.toThrow('EACCES');
+
+        expect(logger.info).not.toHaveBeenCalled();
+        nodeFs.chmodSync(nodePath.join(home, '.forest.d'), 0o700);
+      });
     });
 
     it('reads no token and prints nothing when there is no session file', async () => {
@@ -610,7 +662,7 @@ describe('services > authenticator', () => {
     }
 
     describe('a forest forest token is found', () => {
-      it('removes the ~/.forest.d/.forestrc file and call the api to invalidate the token', () => {
+      it('removes the ~/.forest.d/.forestrc file and call the api to invalidate the token', async () => {
         expect.assertions(2);
 
         const { authenticator, fs, applicationTokenService } = setup();
@@ -620,7 +672,7 @@ describe('services > authenticator', () => {
           .mockReturnValueOnce(null)
           .mockReturnValueOnce(forestForestToken);
 
-        authenticator.logout();
+        await authenticator.logout();
 
         expect(fs.unlinkSync).toHaveBeenCalledWith('sweet-home/.forest.d/.forestrc');
         expect(applicationTokenService.deleteApplicationToken).toHaveBeenCalledWith(

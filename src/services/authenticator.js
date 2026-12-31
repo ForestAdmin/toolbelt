@@ -104,23 +104,35 @@ function Authenticator({
   this.validateToken = token =>
     !!this.verify(token) || 'Invalid token. Please enter your authentication token.';
 
+  const isUnreadable = path => {
+    try {
+      fs.accessSync(path, fs.constants.R_OK);
+      return false;
+    } catch (error) {
+      return error.code === 'EACCES';
+    }
+  };
+
+  const deleteSession = async path => {
+    const token = this.getVerifiedToken(path);
+    if (token) {
+      fs.unlinkSync(path);
+      await applicationTokenService.deleteApplicationToken(token);
+    } else if (isUnreadable(path)) {
+      fs.unlinkSync(path);
+      logger.warn(
+        `${path} could not be read: it was deleted, but its session was not ended on the Forest server.`,
+        { std: 'err' },
+      );
+    }
+  };
+
   this.logout = async (opts = {}) => {
     const basePath = env.TOKEN_PATH;
 
     try {
-      const pathForestrc = `${basePath}/.forestrc`;
-      const forestToken = this.getVerifiedToken(pathForestrc);
-      if (forestToken) {
-        fs.unlinkSync(pathForestrc);
-        await applicationTokenService.deleteApplicationToken(forestToken);
-      }
-
-      const pathForestForestrc = `${basePath}/.forest.d/.forestrc`;
-      const forestForestToken = this.getVerifiedToken(pathForestForestrc);
-      if (forestForestToken) {
-        fs.unlinkSync(pathForestForestrc);
-        await applicationTokenService.deleteApplicationToken(forestForestToken);
-      }
+      await deleteSession(`${basePath}/.forestrc`);
+      await deleteSession(`${basePath}/.forest.d/.forestrc`);
     } finally {
       restrictSessionFiles(basePath);
     }
