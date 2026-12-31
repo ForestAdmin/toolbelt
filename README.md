@@ -38,7 +38,7 @@ Full guide: [docs.forest.app/get-started/quickstart](https://docs.forest.app/get
 | | |
 |---|---|
 | Node.js | `>= 18` |
-| Account | A Forest account. `forest login` opens the browser to sign in. |
+| Account | A Forest account. `forest login` opens the browser to sign in. Without a browser, in CI for example, run `forest login --email <email>` with the password in `FOREST_PASSWORD`, or piped with `--password-stdin`. |
 
 ## Commands
 
@@ -119,6 +119,7 @@ docker run --rm --init -it \
 |---|---|
 | `HOME` | Where the session token and the confirmed servers are stored. Must be `/usr/src/cli` with the image. |
 | `FOREST_ENV_SECRET` | Environment secret, for commands that target an environment |
+| `FOREST_PASSWORD` | Account password, for `login --email <email>` |
 | `DATABASE_URL`, `DATABASE_SCHEMA` | Database connection, for the commands that need one |
 | `SILENT` | Do not log command results (optional) |
 

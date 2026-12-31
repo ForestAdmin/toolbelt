@@ -1,6 +1,9 @@
 const ApplicationError = require('../errors/application-error');
 const { ERROR_UNEXPECTED } = require('../utils/messages');
 
+const OWNER_ONLY_FOLDER = 0o700;
+const OWNER_ONLY_FILE = 0o600;
+
 /**
  * @class
  * @param {import('../context/plan').Context} context
@@ -18,12 +21,33 @@ function Authenticator({
   applicationTokenService,
   mkdirp,
 }) {
+  let hasWarnedAboutModes = false;
+
+  const restrictToOwner = (path, mode) => {
+    try {
+      // eslint-disable-next-line no-bitwise -- the permission bits of the group and the others
+      if (fs.statSync(path).mode & 0o077) fs.chmodSync(path, mode);
+    } catch (error) {
+      if (error.code === 'ENOENT' || hasWarnedAboutModes) return;
+      hasWarnedAboutModes = true;
+      logger.warn(
+        `${path} could not be made private to you: run \`chmod ${mode.toString(
+          8,
+        )} ${path}\` to keep it that way.`,
+        { std: 'err' },
+      );
+    }
+  };
+
   /**
    * @param {string?} path
    * @returns {string|null}
    */
   this.getAuthToken = (path = env.TOKEN_PATH) => {
     const paths = [`${path}/.forest.d/.forestrc`, `${path}/.forestrc`, `${path}/.lumberrc`];
+    restrictToOwner(`${path}/.forest.d`, OWNER_ONLY_FOLDER);
+    paths.forEach(file => restrictToOwner(file, OWNER_ONLY_FILE));
+
     for (let i = 0; i < paths.length; i += 1) {
       const token = this.getVerifiedToken(paths[i]);
       if (token) return token;
@@ -46,9 +70,11 @@ function Authenticator({
 
   this.saveToken = async token => {
     const path = `${env.TOKEN_PATH}/.forest.d`;
-    await mkdirp(path);
+    await mkdirp(path, { mode: OWNER_ONLY_FOLDER });
     const forestrcPath = `${path}/.forestrc`;
-    fs.writeFileSync(forestrcPath, token);
+    restrictToOwner(path, OWNER_ONLY_FOLDER);
+    restrictToOwner(forestrcPath, OWNER_ONLY_FILE);
+    fs.writeFileSync(forestrcPath, token, { mode: OWNER_ONLY_FILE });
   };
 
   this.verify = token => {
