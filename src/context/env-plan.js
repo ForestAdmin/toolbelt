@@ -54,6 +54,7 @@ module.exports = plan =>
           DATABASE_URL: process.env.DATABASE_URL,
           FOREST_APP_URL: resolveForestAppUrl(process.env.FOREST_APP_URL, FOREST_SERVER_URL),
           FOREST_ENV_SECRET: process.env.FOREST_ENV_SECRET,
+          FOREST_PASSWORD: process.env.FOREST_PASSWORD,
           FOREST_SERVER_URL,
           FOREST_SERVER_URL_FROM_SHELL: Boolean(SHELL[FOREST_SERVER_URL_SOURCE]),
           FOREST_SERVER_URL_SOURCE,

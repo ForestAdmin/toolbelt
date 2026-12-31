@@ -1,6 +1,9 @@
 const ApplicationError = require('../errors/application-error');
 const { ERROR_UNEXPECTED } = require('../utils/messages');
 
+const OWNER_ONLY_FOLDER = 0o700;
+const OWNER_ONLY_FILE = 0o600;
+
 /**
  * @class
  * @param {import('../context/plan').Context} context
@@ -18,12 +21,43 @@ function Authenticator({
   applicationTokenService,
   mkdirp,
 }) {
+  let hasWarnedAboutModes = false;
+
+  const restrictToOwner = (path, mode) => {
+    try {
+      // eslint-disable-next-line no-bitwise -- the permission bits of the group and the others
+      if (fs.statSync(path).mode & 0o077) fs.chmodSync(path, mode);
+    } catch (error) {
+      if (error.code === 'ENOENT' || hasWarnedAboutModes) return;
+      hasWarnedAboutModes = true;
+      logger.warn(
+        `${path} could not be made private to you: run \`chmod ${mode.toString(
+          8,
+        )} ${path}\` to keep it that way.`,
+        { std: 'err' },
+      );
+    }
+  };
+
+  const sessionFilesIn = path => [
+    `${path}/.forest.d/.forestrc`,
+    `${path}/.forestrc`,
+    `${path}/.lumberrc`,
+  ];
+
+  const restrictSessionFiles = path => {
+    restrictToOwner(`${path}/.forest.d`, OWNER_ONLY_FOLDER);
+    sessionFilesIn(path).forEach(file => restrictToOwner(file, OWNER_ONLY_FILE));
+  };
+
   /**
    * @param {string?} path
    * @returns {string|null}
    */
   this.getAuthToken = (path = env.TOKEN_PATH) => {
-    const paths = [`${path}/.forest.d/.forestrc`, `${path}/.forestrc`, `${path}/.lumberrc`];
+    const paths = sessionFilesIn(path);
+    restrictSessionFiles(path);
+
     for (let i = 0; i < paths.length; i += 1) {
       const token = this.getVerifiedToken(paths[i]);
       if (token) return token;
@@ -46,9 +80,10 @@ function Authenticator({
 
   this.saveToken = async token => {
     const path = `${env.TOKEN_PATH}/.forest.d`;
-    await mkdirp(path);
+    await mkdirp(path, { mode: OWNER_ONLY_FOLDER });
     const forestrcPath = `${path}/.forestrc`;
-    fs.writeFileSync(forestrcPath, token);
+    restrictSessionFiles(env.TOKEN_PATH);
+    fs.writeFileSync(forestrcPath, token, { mode: OWNER_ONLY_FILE });
   };
 
   this.verify = token => {
@@ -69,21 +104,37 @@ function Authenticator({
   this.validateToken = token =>
     !!this.verify(token) || 'Invalid token. Please enter your authentication token.';
 
+  const isUnreadable = path => {
+    try {
+      fs.accessSync(path, fs.constants.R_OK);
+      return false;
+    } catch (error) {
+      return error.code === 'EACCES';
+    }
+  };
+
+  const deleteSession = async path => {
+    const token = this.getVerifiedToken(path);
+    if (token) {
+      fs.unlinkSync(path);
+      await applicationTokenService.deleteApplicationToken(token);
+    } else if (isUnreadable(path)) {
+      fs.unlinkSync(path);
+      logger.warn(
+        `${path} could not be read: it was deleted, but its session was not ended on the Forest server.`,
+        { std: 'err' },
+      );
+    }
+  };
+
   this.logout = async (opts = {}) => {
     const basePath = env.TOKEN_PATH;
 
-    const pathForestrc = `${basePath}/.forestrc`;
-    const forestToken = this.getVerifiedToken(pathForestrc);
-    if (forestToken) {
-      fs.unlinkSync(pathForestrc);
-      await applicationTokenService.deleteApplicationToken(forestToken);
-    }
-
-    const pathForestForestrc = `${basePath}/.forest.d/.forestrc`;
-    const forestForestToken = this.getVerifiedToken(pathForestForestrc);
-    if (forestForestToken) {
-      fs.unlinkSync(pathForestForestrc);
-      await applicationTokenService.deleteApplicationToken(forestForestToken);
+    try {
+      await deleteSession(`${basePath}/.forestrc`);
+      await deleteSession(`${basePath}/.forest.d/.forestrc`);
+    } finally {
+      restrictSessionFiles(basePath);
     }
 
     if (opts.log) {
@@ -105,12 +156,14 @@ function Authenticator({
       const token = await this.login(config);
       await this.saveToken(token);
       logger.info('Login successful');
+      return true;
     } catch (error) {
       const message =
         error instanceof ApplicationError
           ? error.message
           : `${ERROR_UNEXPECTED} ${chalk.red(error)}`;
       logger.error(message);
+      return false;
     }
   };
 

@@ -74,6 +74,18 @@ describe('context > env', () => {
     },
   );
 
+  it('reads FOREST_PASSWORD', () => {
+    expect.assertions(1);
+    const saved = process.env;
+    process.env = { ...saved, FOREST_PASSWORD: 'a-password' };
+
+    try {
+      expect(Context.execute(contextPlan).env.FOREST_PASSWORD).toBe('a-password');
+    } finally {
+      process.env = saved;
+    }
+  });
+
   it('keeps the raw FOREST_SERVER_URL beside the one FOREST_URL overrides', () => {
     expect.assertions(3);
     const saved = process.env;
