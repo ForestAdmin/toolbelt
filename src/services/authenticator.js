@@ -107,21 +107,23 @@ function Authenticator({
   this.logout = async (opts = {}) => {
     const basePath = env.TOKEN_PATH;
 
-    const pathForestrc = `${basePath}/.forestrc`;
-    const forestToken = this.getVerifiedToken(pathForestrc);
-    if (forestToken) {
-      fs.unlinkSync(pathForestrc);
-      await applicationTokenService.deleteApplicationToken(forestToken);
-    }
+    try {
+      const pathForestrc = `${basePath}/.forestrc`;
+      const forestToken = this.getVerifiedToken(pathForestrc);
+      if (forestToken) {
+        fs.unlinkSync(pathForestrc);
+        await applicationTokenService.deleteApplicationToken(forestToken);
+      }
 
-    const pathForestForestrc = `${basePath}/.forest.d/.forestrc`;
-    const forestForestToken = this.getVerifiedToken(pathForestForestrc);
-    if (forestForestToken) {
-      fs.unlinkSync(pathForestForestrc);
-      await applicationTokenService.deleteApplicationToken(forestForestToken);
+      const pathForestForestrc = `${basePath}/.forest.d/.forestrc`;
+      const forestForestToken = this.getVerifiedToken(pathForestForestrc);
+      if (forestForestToken) {
+        fs.unlinkSync(pathForestForestrc);
+        await applicationTokenService.deleteApplicationToken(forestForestToken);
+      }
+    } finally {
+      restrictSessionFiles(basePath);
     }
-
-    restrictSessionFiles(basePath);
 
     if (opts.log) {
       const pathLumberrc = `${basePath}/.lumberrc`;

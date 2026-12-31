@@ -348,6 +348,24 @@ describe('services > authenticator', () => {
       });
     });
 
+    it('corrects the session files that a failed logout keeps', async () => {
+      expect.assertions(3);
+      const deleteApplicationToken = jest.fn().mockRejectedValue(new Error('offline'));
+      await withHome(
+        async ({ authenticator, createFolder, modeOf, write }) => {
+          createFolder(0o755);
+          write('.forestrc', 0o644);
+          write('.lumberrc', 0o644);
+
+          await expect(authenticator.logout()).rejects.toThrow('offline');
+
+          expect(modeOf('.forest.d')).toBe(0o700);
+          expect(modeOf('.lumberrc')).toBe(0o600);
+        },
+        { applicationTokenService: { deleteApplicationToken } },
+      );
+    });
+
     it('prints no warning about a session file that a logout deletes', async () => {
       expect.assertions(2);
       const chmodSync = () => {
