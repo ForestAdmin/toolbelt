@@ -106,7 +106,6 @@ function Authenticator({
 
   this.logout = async (opts = {}) => {
     const basePath = env.TOKEN_PATH;
-    restrictSessionFiles(basePath);
 
     const pathForestrc = `${basePath}/.forestrc`;
     const forestToken = this.getVerifiedToken(pathForestrc);
@@ -121,6 +120,8 @@ function Authenticator({
       fs.unlinkSync(pathForestForestrc);
       await applicationTokenService.deleteApplicationToken(forestForestToken);
     }
+
+    restrictSessionFiles(basePath);
 
     if (opts.log) {
       const pathLumberrc = `${basePath}/.lumberrc`;

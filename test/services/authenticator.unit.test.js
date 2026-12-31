@@ -261,7 +261,7 @@ describe('services > authenticator', () => {
   });
 
   describe('session file modes', () => {
-    async function withHome(callback) {
+    async function withHome(callback, dependencies = {}) {
       const home = nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), 'toolbelt-home-'));
       const logger = { warn: jest.fn() };
       const authenticator = new Authenticator({
@@ -270,6 +270,7 @@ describe('services > authenticator', () => {
         jwtDecode: () => ({}),
         logger,
         mkdirp: realMkdirp,
+        ...dependencies,
       });
       // eslint-disable-next-line no-bitwise -- the permission bits of a file mode
       const modeOf = name => nodeFs.statSync(nodePath.join(home, name)).mode & 0o777;
@@ -345,6 +346,27 @@ describe('services > authenticator', () => {
 
         expect(modeOf('.lumberrc')).toBe(0o600);
       });
+    });
+
+    it('prints no warning about a session file that a logout deletes', async () => {
+      expect.assertions(2);
+      const chmodSync = () => {
+        throw Object.assign(new Error('not permitted'), { code: 'EPERM' });
+      };
+      await withHome(
+        async ({ authenticator, home, logger, write }) => {
+          write('.forestrc', 0o644);
+
+          await authenticator.logout();
+
+          expect(nodeFs.existsSync(nodePath.join(home, '.forestrc'))).toBe(false);
+          expect(logger.warn).not.toHaveBeenCalled();
+        },
+        {
+          applicationTokenService: { deleteApplicationToken: jest.fn() },
+          fs: { ...nodeFs, chmodSync },
+        },
+      );
     });
 
     it('reads no token and prints nothing when there is no session file', async () => {

@@ -10,6 +10,8 @@ const { testEnvWithoutSecret } = require('../fixtures/env');
 jest.mock('../../src/utils/read-stdin', () => ({ __esModule: true, default: jest.fn() }));
 
 const DEPRECATION = 'The "--password" option is deprecated.';
+const NO_PIPED_PASSWORD =
+  'No password piped on stdin. Example: printenv MY_PASSWORD | forest login -e you@example.com --password-stdin';
 
 describe('login', () => {
   describe('with email in args', () => {
@@ -79,8 +81,17 @@ describe('login', () => {
           commandClass: LoginCommand,
           commandArgs: ['-e', 'some@mail.com'],
           env: { ...testEnvWithoutSecret, FOREST_PASSWORD: '' },
-          std: [{ err: '× The FOREST_PASSWORD variable is empty.' }],
           exitCode: 1,
+          exitMessage:
+            'The FOREST_PASSWORD variable is empty. Set it to your password, or remove it from your environment or .env file to sign in with the browser.',
+        }));
+
+      it('should name the token when both are empty', () =>
+        testCli({
+          commandClass: LoginCommand,
+          commandArgs: ['-e', 'some@mail.com', '-t', ''],
+          env: { ...testEnvWithoutSecret, FOREST_PASSWORD: '' },
+          std: [{ err: '× The provided token is empty. Please provide a valid token.' }],
         }));
 
       it('should use the token when there is one', () =>
@@ -117,8 +128,8 @@ describe('login', () => {
           commandClass: LoginCommand,
           commandArgs: ['-e', 'some@mail.com', '--password-stdin'],
           env: testEnvWithoutSecret,
-          std: [{ err: '× No password piped on stdin.' }],
           exitCode: 1,
+          exitMessage: NO_PIPED_PASSWORD,
         });
       });
 
@@ -135,8 +146,8 @@ describe('login', () => {
             process.stdin.isTTY = true;
             return plan;
           },
-          std: [{ err: '× No password piped on stdin.' }],
           exitCode: 1,
+          exitMessage: NO_PIPED_PASSWORD,
         });
 
         expect(readStdin).not.toHaveBeenCalled();
@@ -145,17 +156,16 @@ describe('login', () => {
       it.each([
         ['--password', ['-P', 'a-value'], [{ err: DEPRECATION }]],
         ['--token', ['-t', 'a-value'], []],
+        ['an empty --password', ['-P', ''], [{ err: DEPRECATION }]],
+        ['an empty --token', ['-t', ''], []],
       ])('should refuse %s at the same time, naming the options only', (name, args, warnings) =>
         testCli({
           commandClass: LoginCommand,
           commandArgs: ['-e', 'some@mail.com', ...args, '--password-stdin'],
           env: testEnvWithoutSecret,
-          std: [
-            ...warnings,
-            { err: '× --password-stdin cannot be used with --password or --token.' },
-            { not: 'a-value' },
-          ],
+          std: [...warnings, { not: 'a-value' }],
           exitCode: 2,
+          exitMessage: '--password-stdin cannot be used with --password or --token.',
         }),
       );
 

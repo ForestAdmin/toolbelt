@@ -15,9 +15,8 @@ class LoginCommand extends AbstractCommand {
   async run() {
     const { flags } = await this.parse(LoginCommand);
     // Not oclif's "exclusive", whose message repeats the values of the options.
-    if (flags['password-stdin'] && (flags.password || flags.token)) {
-      this.logger.error('--password-stdin cannot be used with --password or --token.');
-      this.exit(2);
+    if (flags['password-stdin'] && (flags.password !== undefined || flags.token !== undefined)) {
+      this.error('--password-stdin cannot be used with --password or --token.', { exit: 2 });
     }
     await this.serverTrust.ensureTrusted();
     const password = await this.readPassword(flags);
@@ -26,12 +25,12 @@ class LoginCommand extends AbstractCommand {
 
   async readPassword(flags) {
     if (flags['password-stdin']) return this.readPipedPassword();
-    if (flags.password || flags.token || !flags.email) return flags.password;
+    if (flags.password || flags.token !== undefined || !flags.email) return flags.password;
     if (this.env.FOREST_PASSWORD === '') {
-      this.logger.error(
-        'The FOREST_PASSWORD variable is empty. Set it to your password, or unset it to sign in with the browser.',
+      this.error(
+        'The FOREST_PASSWORD variable is empty. Set it to your password, or remove it from your environment or .env file to sign in with the browser.',
+        { exit: 1 },
       );
-      this.exit(1);
     }
     return this.env.FOREST_PASSWORD;
   }
@@ -40,10 +39,7 @@ class LoginCommand extends AbstractCommand {
     const hint = 'Example: printenv MY_PASSWORD | forest login -e you@example.com --password-stdin';
     const piped = process.stdin.isTTY ? '' : await readStdin(hint);
     const password = piped.replace(/\r?\n$/, '');
-    if (!password) {
-      this.logger.error(`No password piped on stdin. ${hint}`);
-      this.exit(1);
-    }
+    if (!password) this.error(`No password piped on stdin. ${hint}`, { exit: 1 });
     return password;
   }
 }
